@@ -1,10 +1,9 @@
 /* Café Galletti · Alba - Escuela Galletti (GAL-ESC-001).
    - Biblioteca siempre abierta, ordenada por categoría (Onboarding), cargo y función. Se repasa sin límite.
-   - Reproductor vertical a pantalla completa, tipo feed: deslizar arriba o abajo para la lección siguiente o anterior.
+   - Reproductor tipo red social: feed vertical a pantalla completa; se desliza para pasar de una lección a otra y cada una arranca sola.
    - Los videos no se descargan: llegan en fragmentos HLS desde el servidor de video, con un ticket de 4 horas que emite la base.
-   - Marca de agua visible sobre el video: nombre de quien mira, tienda, fecha y hora, cambiando de lugar.
-   - Quiz de 1 a 3 preguntas calificado en el servidor y firma con el PIN personal; registros inmutables (esc_registros).
-   - Enlace para compartir por WhatsApp: abre Alba y pide sesión; sin sesión no se ve nada.
+   - Quiz de 1 a 3 preguntas en una hoja sobre el video, calificado en el servidor y firmado con el PIN personal; cada intento queda guardado (esc_registros).
+   - Resultados: tabla por persona y descarga para Excel (resumen e intentos), para evaluar personal nuevo y actual.
    - Progreso por tienda y persona, cargo de la ruta y verificación práctica del supervisor. */
 (function () {
   'use strict';
@@ -30,7 +29,8 @@
   var E = {
     sub: 'biblioteca', cat: 'onboarding', cargo: null, q: '', cargado: false, cargando: false, error: null,
     lecciones: [], reg: [], personal: {}, tiendas: {}, base: '', sus: false,
-    ov: null, lista: [], idx: 0, hls: null, vista: {}, resp: {}, res: null, firmando: false, wmT: null, guionT: null, pendienteAbrir: null,
+    ov: null, obs: null, vid: null, sonido: false, lista: [], idx: -1, hls: null, vista: {}, resp: {}, res: null, firmando: false, guionT: null, pendienteAbrir: null,
+    rf: { tienda: '', desde: '' },
     verif: null
   };
 
@@ -46,7 +46,7 @@
     if (E.cargado && !forzar) return Promise.resolve();
     E.cargando = Promise.resolve(A.listo).then(function () { return Promise.all([
       A.sb.from('esc_lecciones').select('*').order('orden', { ascending: true }),
-      A.sb.from('esc_registros').select('id,creado,tipo,leccion,version,tienda,personal_id,nombre,pct,aprobado,por_email').order('id', { ascending: false }).limit(5000),
+      A.sb.from('esc_registros').select('id,creado,tipo,leccion,version,tienda,personal_id,nombre,pct,aciertos,total,aprobado,por_email').order('id', { ascending: false }).limit(5000),
       A.sb.rpc('esc_base')
     ]); }).then(function (r) {
       if (r[0].error) throw r[0].error;
@@ -95,8 +95,9 @@
 
   /* ---------- vistas ---------- */
   function subtabs() {
-    var items = [['biblioteca', 'Biblioteca'], ['progreso', 'Progreso'], ['catalogo', 'Catálogo']].filter(function (i) {
+    var items = [['biblioteca', 'Biblioteca'], ['progreso', 'Progreso'], ['resultados', 'Resultados'], ['catalogo', 'Catálogo']].filter(function (i) {
       if (i[0] === 'catalogo') return A.es('central', 'gerencia');
+      if (i[0] === 'resultados') return puedeResultados();
       return true;
     });
     return '<div class="alba-tabs" role="tablist">' + items.map(function (i) {
@@ -208,100 +209,132 @@
     if (E.error) h += '<div class="alert-box bad" style="margin-bottom:12px">No se pudo leer la Escuela: ' + esc(E.error) + '</div>';
     if (!E.cargado) return h + '<div class="card empty"><p class="muted">Cargando lecciones...</p></div>';
     if (E.sub === 'progreso') return h + viewProgreso();
+    if (E.sub === 'resultados' && puedeResultados()) return h + viewResultados();
     if (E.sub === 'catalogo' && A.es('central', 'gerencia')) return h + viewCatalogo();
     return h + viewBiblioteca();
   }
 
-  /* ---------- reproductor tipo feed (fuera del ciclo de render de la app) ---------- */
+  /* ---------- reproductor tipo red social: feed vertical con desplazamiento (fuera del ciclo de render de la app) ---------- */
   function abrir(codigo, grupoClave) {
     var l = E.lecciones.filter(function (x) { return x.codigo === codigo; })[0]; if (!l) return;
     var cargo = cargoActivo(), lista = ruta(cargo);
     if (grupoClave && grupoClave !== 'nuevo') lista = lista.filter(function (x) { return x.funcion === grupoClave; });
     if (lista.indexOf(l) < 0) lista = [l];
-    E.lista = lista; E.idx = lista.indexOf(l);
-    montarOverlay(); pintar();
-    try { history.replaceState(null, '', '#escuela?l=' + encodeURIComponent(codigo)); } catch (e) { /* nada */ }
+    E.lista = lista; E.idx = -1;
+    montarFeed();
+    var i = lista.indexOf(l), s = slide(i);
+    if (s) s.scrollIntoView({ block: 'start' });
+    activar(i);
   }
   function actual() { return E.lista[E.idx]; }
-  function montarOverlay() {
-    if (E.ov) return;
-    var ov = document.createElement('div'); ov.id = 'es-ov'; ov.className = 'es-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+  function slide(i) { return E.ov ? E.ov.querySelector('.es-slide[data-i="' + i + '"]') : null; }
+  function montarFeed() {
+    if (E.ov) { E.ov.remove(); E.ov = null; }
+    var ov = document.createElement('div'); ov.id = 'es-ov'; ov.className = 'es-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Escuela Galletti');
+    ov.innerHTML = '<div class="es-ov-top"><button class="es-ico" data-es="cerrar" aria-label="Cerrar">✕</button><span class="es-cont" id="es-cont"></span></div>' +
+      '<div class="es-feed" id="es-feed">' + E.lista.map(function (l, i) {
+        return '<section class="es-slide" data-i="' + i + '"><div class="es-player"><div class="es-portada"><span class="es-thumb-cod">' + esc(l.video || l.codigo) + '</span><span class="es-portada-t">' + esc(l.titulo) + '</span></div></div>' +
+          '<div class="es-cap"><div class="sv-cod">' + esc(l.codigo) + ' · v' + esc(l.version) + '</div><h2 class="es-tit">' + esc(l.titulo) + '</h2><span class="es-pill-slot">' + pillEstado(l, estado(l)) + '</span></div>' +
+          '<div class="es-side">' +
+          ((l.preguntas || []).length ? '<button class="es-accion" data-es="hoja" data-v="quiz" aria-label="Responder el quiz"><span class="es-accion-i">✓</span><span>Quiz</span></button>' : '') +
+          '<button class="es-accion" data-es="hoja" data-v="info" aria-label="Ver detalles de la lección"><span class="es-accion-i">i</span><span>Detalles</span></button></div>' +
+          '<div class="es-hoja" hidden></div></section>';
+      }).join('') + '</div>';
     document.body.appendChild(ov); E.ov = ov; document.body.classList.add('es-abierto');
     ov.addEventListener('contextmenu', function (e) { if (e.target.closest('.es-player')) e.preventDefault(); });
-    var y0 = null;
-    ov.addEventListener('touchstart', function (e) { if (e.target.closest('.es-player')) y0 = e.touches[0].clientY; }, { passive: true });
-    ov.addEventListener('touchend', function (e) {
-      if (y0 == null) return; var dy = e.changedTouches[0].clientY - y0; y0 = null;
-      if (Math.abs(dy) > 70) mover(dy < 0 ? 1 : -1);
-    }, { passive: true });
+    if ('IntersectionObserver' in window) {
+      E.obs = new IntersectionObserver(function (ents) {
+        ents.forEach(function (en) { if (en.isIntersecting && en.intersectionRatio >= 0.6) activar(+en.target.dataset.i); });
+      }, { root: $('es-feed'), threshold: [0.6] });
+      ov.querySelectorAll('.es-slide').forEach(function (s) { E.obs.observe(s); });
+    }
   }
   function cerrar() {
     detener();
+    if (E.obs) { E.obs.disconnect(); E.obs = null; }
     if (E.ov) { E.ov.remove(); E.ov = null; }
+    E.idx = -1;
     document.body.classList.remove('es-abierto');
     try { history.replaceState(null, '', '#escuela'); } catch (e) { /* nada */ }
     rerender();
   }
-  function mover(d) { var n = E.idx + d; if (n < 0 || n >= E.lista.length) return; detener(); E.idx = n; pintar(); try { history.replaceState(null, '', '#escuela?l=' + encodeURIComponent(actual().codigo)); } catch (e) { /* nada */ } }
+  function mover(d) { var n = E.idx + d, s = slide(n); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   function detener() {
     if (E.hls) { try { E.hls.destroy(); } catch (e) { /* nada */ } E.hls = null; }
-    var v = $('es-video'); if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nada */ } }
-    clearInterval(E.wmT); clearInterval(E.guionT); E.wmT = E.guionT = null;
+    var v = E.vid; if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nada */ } }
+    clearInterval(E.guionT); E.guionT = null;
+    if (E.ov) E.ov.querySelectorAll('.es-hoja').forEach(function (h) { h.hidden = true; h.innerHTML = ''; });
+    if (E.ov) E.ov.querySelectorAll('.es-activo').forEach(function (n) { n.remove(); });
   }
   function conVideo(l) { return !!(l.video_ruta && E.base && l.estado === 'vigente'); }
-  function pintar() {
-    var l = actual(); if (!l || !E.ov) return;
-    E.resp = {}; E.res = null;
-    var st = estado(l), sinV = !conVideo(l);
-    var h = '<div class="es-ov-in">' +
-      '<div class="es-ov-top"><button class="btn sm ghost es-x" data-es="cerrar" aria-label="Cerrar">✕ Cerrar</button><span class="muted small">' + (E.idx + 1) + ' de ' + E.lista.length + '</span>' +
-      '<span class="spacer"></span><button class="btn sm ghost" data-es="ant"' + (E.idx === 0 ? ' disabled' : '') + ' aria-label="Anterior">▲</button><button class="btn sm ghost" data-es="sig"' + (E.idx >= E.lista.length - 1 ? ' disabled' : '') + ' aria-label="Siguiente">▼</button></div>' +
-      '<div class="es-ov-body"><div class="es-player" id="es-player">' +
-      (sinV ? '<div class="es-guion" id="es-guion"></div>' : '<video id="es-video" playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nodownload noplaybackrate noremoteplayback nofullscreen" preload="metadata"></video><button class="es-play" id="es-play" data-es="play" aria-label="Reproducir">▶</button>') +
-      '<div class="es-wm' + (sinV ? ' es-wm-osc' : '') + '" id="es-wm" aria-hidden="true"></div><div class="es-wm-fijo" aria-hidden="true">Propiedad de Café Galletti · uso interno · no se graba ni se comparte el contenido</div>' +
-      '<div class="es-barra"><i id="es-barra-i"></i></div></div>' +
-      '<div class="es-det">' +
-      '<div class="sv-cod">' + esc(l.codigo) + ' · ' + esc(l.video) + ' · v' + esc(l.version) + '</div>' +
-      '<h2 class="es-tit">' + esc(l.titulo) + '</h2>' + pillEstado(l, st) +
-      (sinV ? '<div class="alert-box info" style="margin:10px 0">Video en producción. Mientras tanto se muestra el guion aprobado.</div>' : '') +
+  /* Un solo elemento de video para todo el feed: el teléfono recuerda que la persona ya tocó y deja seguir con sonido. */
+  function video() {
+    if (E.vid) return E.vid;
+    var v = document.createElement('video');
+    v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.setAttribute('disablepictureinpicture', ''); v.setAttribute('disableremoteplayback', '');
+    v.setAttribute('controlslist', 'nodownload noplaybackrate noremoteplayback nofullscreen'); v.preload = 'metadata';
+    v.addEventListener('click', function () { if (v.muted) { v.muted = false; E.sonido = true; marcarSonido(); return; } if (v.paused) v.play(); else v.pause(); });
+    v.addEventListener('play', function () { var p = E.ov && E.ov.querySelector('.es-activo .es-play'); if (p) p.hidden = true; });
+    v.addEventListener('pause', function () { var p = E.ov && E.ov.querySelector('.es-activo .es-play'); if (p && !v.ended) p.hidden = false; });
+    v.addEventListener('timeupdate', function () {
+      var l = actual(); if (!l || !v.duration) return; var pct = Math.round(100 * v.currentTime / v.duration);
+      var b = E.ov && E.ov.querySelector('.es-activo .es-barra i'); if (b) b.style.width = pct + '%';
+      if (pct >= 90) registrarVista(l, pct, 'video');
+    });
+    v.addEventListener('ended', function () { var l = actual(); if (!l) return; registrarVista(l, 100, 'video'); if ((l.preguntas || []).length) abrirHoja('quiz'); });
+    E.vid = v; return v;
+  }
+  function marcarSonido() { var b = E.ov && E.ov.querySelector('.es-activo .es-sonido'); if (b) b.hidden = !(E.vid && E.vid.muted); }
+  function activar(i) {
+    if (i === E.idx || !E.lista[i]) return;
+    detener();
+    E.idx = i; E.resp = {}; E.res = null;
+    var l = actual(), s = slide(i); if (!s) return;
+    var c = $('es-cont'); if (c) c.textContent = (i + 1) + ' de ' + E.lista.length;
+    try { history.replaceState(null, '', '#escuela?l=' + encodeURIComponent(l.codigo)); } catch (e) { /* nada */ }
+    var capa = document.createElement('div'); capa.className = 'es-activo';
+    var player = s.querySelector('.es-player');
+    if (conVideo(l)) {
+      capa.innerHTML = '<button class="es-play" data-es="play" aria-label="Reproducir">▶</button><button class="es-sonido" data-es="sonido" hidden>🔇 Toca para activar el sonido</button><div class="es-barra"><i></i></div>';
+      capa.insertBefore(video(), capa.firstChild);
+      player.appendChild(capa);
+      iniciarVideo(l);
+    } else {
+      capa.innerHTML = '<div class="es-guion"></div><div class="es-aviso-guion">Video en producción · guion aprobado</div><div class="es-barra"><i></i></div>';
+      player.appendChild(capa);
+      iniciarGuion(l, capa);
+    }
+  }
+  function abrirHoja(tipo) {
+    var l = actual(), s = slide(E.idx); if (!l || !s) return;
+    var h = s.querySelector('.es-hoja');
+    if (!h.hidden && h.dataset.tipo === tipo) { h.hidden = true; return; }
+    h.dataset.tipo = tipo; h.hidden = false;
+    var cab = '<div class="es-hoja-top"><b>' + (tipo === 'quiz' ? 'Comprueba lo que aprendiste' : esc(l.titulo)) + '</b><button class="es-ico" data-es="hoja-x" aria-label="Cerrar">✕</button></div>';
+    if (tipo === 'quiz') h.innerHTML = cab + '<div id="es-quiz">' + quizHTML(l, estado(l)) + '</div>';
+    else h.innerHTML = cab +
       (l.objetivo ? '<p><b>Al terminar podrás:</b> ' + esc(l.objetivo) + '</p>' : '') +
       (l.regla ? '<p class="es-regla">' + esc(l.regla) + '</p>' : '') +
       '<details class="es-narr"><summary>Leer el texto de la lección</summary><p>' + esc(l.narracion || '') + '</p></details>' +
-      '<div id="es-quiz">' + quizHTML(l, st) + '</div>' +
-      '<div class="toolbar" style="margin-top:14px"><button class="btn" data-es="compartir">Compartir enlace por WhatsApp</button></div>' +
-      '<p class="muted small">El enlace abre Alba y pide usuario y PIN. Sin sesión no se ve el video.</p>' +
-      '<p class="muted small">Fuente: ' + esc(l.fuente || '-') + '</p>' +
-      '</div></div></div>';
-    E.ov.innerHTML = h;
-    marcaDeAgua();
-    if (sinV) iniciarGuion(l); else iniciarVideo(l);
+      '<p class="muted small">Fuente: ' + esc(l.fuente || '-') + '</p>';
   }
   function quizHTML(l, st) {
     var pregs = l.preguntas || [];
-    if (!pregs.length) return '';
-    if (st.firmada && !E.res) return '<div class="alert-box ok" style="margin-top:12px">Ya firmaste la versión ' + esc(l.version) + ' de esta lección. Repásala las veces que quieras.</div>';
-    var h = '<section class="es-quiz"><h3>Comprueba lo que aprendiste</h3>';
+    if (!pregs.length) return '<p class="muted">Esta lección no tiene preguntas.</p>';
+    if (st.firmada && !E.res) return '<div class="alert-box ok">Ya aprobaste y firmaste la versión ' + esc(l.version) + ' de esta lección. Repásala las veces que quieras.</div>';
+    var h = '<section class="es-quiz">';
     pregs.forEach(function (q, i) {
       var r = E.res && E.res.detalle ? E.res.detalle[i] : null;
       h += '<fieldset class="es-q' + (r === true ? ' ok' : r === false ? ' bad' : '') + '"><legend>' + (i + 1) + '. ' + esc(q.p) + '</legend>' + (q.o || []).map(function (o, j) {
         return '<label class="es-op"><input type="radio" name="es-q' + i + '" data-es="resp" data-i="' + i + '" data-j="' + j + '"' + (E.resp[i] === j ? ' checked' : '') + (E.res && E.res.aprobado ? ' disabled' : '') + '> ' + esc(o) + '</label>';
       }).join('') + (r === false && q.x ? '<p class="muted small">' + esc(q.x) + '</p>' : '') + '</fieldset>';
     });
-    if (E.res && E.res.aprobado) return h + '<div class="alert-box ok">Correcto: ' + E.res.aciertos + ' de ' + E.res.total + '. Quedó firmada a tu nombre.</div></section>';
-    if (E.res) h += '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Mira otra vez la lección y vuelve a intentarlo.</div>';
+    if (E.res && E.res.aprobado) return h + '<div class="alert-box ok">Correcto: ' + E.res.aciertos + ' de ' + E.res.total + '. Tu resultado quedó guardado y firmado a tu nombre.</div></section>';
+    if (E.res) h += '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Tu intento quedó guardado. Mira otra vez la lección y vuelve a intentarlo.</div>';
     var pideP = A.es('tienda');
     h += (pideP ? '<div class="fld" style="max-width:220px"><label class="f" for="es-qpin">Tu PIN para firmar</label><input class="inp" id="es-qpin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>' : '') +
-      '<button class="btn primary" style="margin-top:8px" data-es="firmar"' + (E.firmando ? ' disabled' : '') + '>' + (pideP ? 'Firmar con mi PIN' : 'Responder') + '</button></section>';
+      '<button class="btn primary" style="margin-top:8px" data-es="firmar"' + (E.firmando ? ' disabled' : '') + '>' + (pideP ? 'Enviar y firmar con mi PIN' : 'Enviar respuestas') + '</button></section>';
     return h;
-  }
-  function marcaDeAgua() {
-    var wm = $('es-wm'); if (!wm) return;
-    var pos = [['8%', '10%'], ['62%', '58%'], ['30%', '76%'], ['70%', '18%'], ['16%', '44%']], k = 0;
-    function poner() {
-      wm.textContent = nombreQuienMira() + ' · ' + tiendaQuienMira() + ' · ' + fechaCorta();
-      var p = pos[k++ % pos.length]; wm.style.top = p[0]; wm.style.left = p[1];
-    }
-    poner(); E.wmT = setInterval(poner, 6000);
   }
   function registrarVista(l, pct, origen) {
     var clave = l.codigo + '|' + l.version + '|' + (persona() ? persona().id : '');
@@ -309,11 +342,10 @@
     rpc('esc_registrar_vista', { p_leccion: l.codigo, p_version: l.version, p_personal: persona() ? persona().id : null, p_pct: pct, p_origen: origen })
       .then(function () { cargar(true); }, function (e) { E.vista[clave] = false; console.warn('vista', e); });
   }
-  function iniciarGuion(l) {
-    var box = $('es-guion'), pant = (l.pantallas || []).filter(function (p) { return p && (p.texto_en_pantalla || p.texto); });
-    if (!box) return;
-    if (!pant.length) { box.innerHTML = '<div class="es-g-esc"><p>' + esc(l.titulo) + '</p></div>'; return; }
-    var total = Math.max(l.duracion_s || 40, 10), i = 0, barra = $('es-barra-i');
+  function iniciarGuion(l, capa) {
+    var box = capa.querySelector('.es-guion'), barra = capa.querySelector('.es-barra i'), pant = (l.pantallas || []).filter(function (p) { return p && (p.texto_en_pantalla || p.texto); });
+    if (!pant.length) { box.innerHTML = '<div class="es-g-esc"><p class="es-g-main">' + esc(l.titulo) + '</p></div>'; return; }
+    var total = Math.max(l.duracion_s || 40, 10), i = 0;
     function lineas(p) { var t = p.texto_en_pantalla || p.texto; return Array.isArray(t) ? t : [t]; }
     function mostrar() {
       var p = pant[i];
@@ -332,25 +364,104 @@
     return new Promise(function (ok, ko) { var s = document.createElement('script'); s.src = 'vendor/hls.light.min.js'; s.onload = function () { ok(window.Hls); }; s.onerror = ko; document.head.appendChild(s); });
   }
   function iniciarVideo(l) {
-    var v = $('es-video'), play = $('es-play'), barra = $('es-barra-i'); if (!v) return;
+    var v = video(), idx = E.idx;
     rpc('esc_ticket', { p_leccion: l.codigo }).then(function (t) {
+      if (idx !== E.idx) return;
       if (!t || !t.ok) throw { message: 'El video no está disponible' };
       var url = String(t.base || E.base).replace(/\/+$/, '') + '/v/' + t.ruta + '?k=' + encodeURIComponent(t.ticket);
-      if (v.canPlayType('application/vnd.apple.mpegurl')) { v.src = url; return; }
+      if (v.canPlayType('application/vnd.apple.mpegurl')) { v.src = url; return true; }
       return cargarHls().then(function (Hls) {
         if (!Hls || !Hls.isSupported()) throw { message: 'Este navegador no puede reproducir el video' };
-        E.hls = new Hls({ maxBufferLength: 20 }); E.hls.loadSource(url); E.hls.attachMedia(v);
+        if (idx !== E.idx) return;
+        E.hls = new Hls({ maxBufferLength: 20 }); E.hls.loadSource(url); E.hls.attachMedia(v); return true;
       });
-    }).then(function () { var p = v.play(); if (p && p.catch) p.catch(function () { /* espera el toque */ }); }, function (e) { toast(errMsg(e), true); });
-    v.addEventListener('play', function () { if (play) play.hidden = true; });
-    v.addEventListener('pause', function () { if (play) play.hidden = false; });
-    v.addEventListener('click', function () { if (v.paused) v.play(); else v.pause(); });
-    v.addEventListener('timeupdate', function () {
-      if (!v.duration) return; var pct = Math.round(100 * v.currentTime / v.duration);
-      if (barra) barra.style.width = pct + '%';
-      if (pct >= 90) registrarVista(l, pct, 'video');
+    }).then(function (ok) {
+      if (!ok || idx !== E.idx) return;
+      v.muted = false;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {
+        /* El teléfono no deja empezar con sonido sin un toque: arranca en silencio y ofrece activarlo. */
+        v.muted = true; marcarSonido();
+        var p2 = v.play(); if (p2 && p2.catch) p2.catch(function () { /* espera el toque */ });
+      });
+    }, function (e) { toast(errMsg(e), true); });
+  }
+
+  /* ---------- resultados: cada intento del quiz queda guardado en la base; aquí se tabulan y se descargan para Excel ---------- */
+  function puedeResultados() { return A.es('central', 'gerencia', 'oficina', 'auditor', 'supervisor', 'licenciatario'); }
+  function leccionDe(c) { return E.lecciones.filter(function (x) { return x.codigo === c; })[0] || null; }
+  function quienDe(r) { return r.personal_id || ('cuenta:' + (r.por_email || r.nombre || '')); }
+  function intentosFiltrados() {
+    var f = E.rf, desde = f.desde ? new Date(f.desde + 'T00:00:00').getTime() : 0;
+    return E.reg.filter(function (r) {
+      if (r.tipo !== 'quiz') return false;
+      if (f.tienda && r.tienda !== f.tienda) return false;
+      if (desde && new Date(r.creado).getTime() < desde) return false;
+      return true;
     });
-    v.addEventListener('ended', function () { registrarVista(l, 100, 'video'); });
+  }
+  function resumenPersonas() {
+    var por = {};
+    intentosFiltrados().slice().reverse().forEach(function (r) {
+      var k = quienDe(r), p = por[k];
+      if (!p) p = por[k] = { nombre: r.nombre || (E.personal[r.personal_id] || {}).nombre || r.por_email || '-', tienda: r.tienda, cargo: cargoDe(r.personal_id), pid: r.personal_id, intentos: 0, lecc: {}, ult: r.creado };
+      p.intentos++; p.ult = r.creado;
+      var cl = r.leccion + '|' + r.version, lc = p.lecc[cl] || (p.lecc[cl] = { primero: null, aprobada: false, intentos: 0 });
+      lc.intentos++;
+      var pct = r.total ? Math.round(100 * r.aciertos / r.total) : 0;
+      if (lc.primero === null) lc.primero = pct;
+      if (r.aprobado) lc.aprobada = true;
+    });
+    return Object.keys(por).map(function (k) {
+      var p = por[k], ls = Object.keys(p.lecc).map(function (c) { return p.lecc[c]; });
+      p.evaluadas = ls.length;
+      p.aprobadas = ls.filter(function (x) { return x.aprobada; }).length;
+      p.primerIntento = ls.length ? Math.round(ls.reduce(function (s, x) { return s + x.primero; }, 0) / ls.length) : 0;
+      p.alPrimero = ls.filter(function (x) { return x.primero === 100; }).length;
+      p.ruta = ruta(p.cargo).length;
+      return p;
+    }).sort(function (a, b) { return String(a.tienda || '').localeCompare(String(b.tienda || '')) || String(a.nombre).localeCompare(String(b.nombre)); });
+  }
+  function viewResultados() {
+    var tids = {}; E.reg.forEach(function (r) { if (r.tienda) tids[r.tienda] = true; });
+    var h = '<section class="card" style="margin-bottom:14px"><h2>Resultados de los quiz</h2>' +
+      '<p class="muted small">Cada vez que alguien responde un quiz queda guardado a su nombre: aciertos, si aprobó y la fecha. Sirve como evaluación de ingreso para personal nuevo y como evaluación del personal actual. Descargue el archivo para tabularlo en Excel.</p>' +
+      '<div class="toolbar" style="flex-wrap:wrap;gap:10px;align-items:flex-end">' +
+      '<div class="fld"><label class="f" for="es-rt">Tienda</label><select class="inp" id="es-rt" data-es="rf"><option value="">Todas</option>' + Object.keys(tids).sort().map(function (t) { return '<option value="' + esc(t) + '"' + (E.rf.tienda === t ? ' selected' : '') + '>' + esc(tiendaNombre(t)) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="fld"><label class="f" for="es-rd">Desde</label><input class="inp" type="date" id="es-rd" data-es="rf" value="' + esc(E.rf.desde) + '"></div>' +
+      '<button class="btn primary" data-es="csv-resumen">Descargar resumen por persona</button><button class="btn" data-es="csv-intentos">Descargar todos los intentos</button></div></section>';
+    var res = resumenPersonas();
+    if (!res.length) return h + '<div class="card empty"><p class="muted">Todavía no hay quiz respondidos con ese filtro.</p></div>';
+    h += '<section class="card"><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Tienda</th><th>Cargo</th><th class="n">Lecciones aprobadas</th><th class="n">Evaluadas</th><th class="n">Nota al primer intento</th><th class="n">Intentos</th><th>Última</th></tr></thead><tbody>' +
+      res.map(function (p) {
+        return '<tr><td><b>' + esc(p.nombre) + '</b></td><td>' + esc(tiendaNombre(p.tienda) || '-') + '</td><td>' + esc(CARGO_N[p.cargo] || 'Sin cargo') + '</td><td class="n">' + p.aprobadas + ' / ' + p.ruta + '</td><td class="n">' + p.evaluadas + '</td><td class="n">' + p.primerIntento + '%</td><td class="n">' + p.intentos + '</td><td>' + fechaCorta(p.ult) + '</td></tr>';
+      }).join('') + '</tbody></table></div></section>';
+    return h;
+  }
+  function csv(nombre, filas) {
+    var txt = filas.map(function (f) { return f.map(function (c) { c = c == null ? '' : String(c); return /[;"\n\r]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(';'); }).join('\r\n');
+    var blob = new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function hoy() { return new Date().toISOString().slice(0, 10); }
+  function fechaISO(s) { var d = new Date(s); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function descargarIntentos() {
+    var filas = [['Fecha', 'Tienda', 'Persona', 'Código persona', 'Cargo', 'Lección', 'Título', 'Versión', 'Aciertos', 'Preguntas', 'Nota %', 'Aprobado', 'Intento N°']];
+    var cuenta = {};
+    intentosFiltrados().slice().reverse().forEach(function (r) {
+      var k = quienDe(r) + '|' + r.leccion + '|' + r.version; cuenta[k] = (cuenta[k] || 0) + 1;
+      var l = leccionDe(r.leccion);
+      filas.push([fechaISO(r.creado), tiendaNombre(r.tienda), r.nombre || '', r.personal_id || r.por_email || '', CARGO_N[cargoDe(r.personal_id)] || '', r.leccion, l ? l.titulo : '', r.version, r.aciertos, r.total, r.total ? Math.round(100 * r.aciertos / r.total) : '', r.aprobado ? 'Sí' : 'No', cuenta[k]]);
+    });
+    if (filas.length < 2) return toast('No hay intentos con ese filtro', true);
+    csv('escuela_intentos_' + hoy() + '.csv', filas);
+  }
+  function descargarResumen() {
+    var res = resumenPersonas();
+    if (!res.length) return toast('No hay resultados con ese filtro', true);
+    csv('escuela_resumen_' + hoy() + '.csv', [['Persona', 'Código persona', 'Tienda', 'Cargo', 'Lecciones aprobadas', 'Lecciones de su ruta', 'Lecciones evaluadas', 'Aprobadas al primer intento', 'Nota promedio al primer intento %', 'Intentos totales', 'Última actividad']]
+      .concat(res.map(function (p) { return [p.nombre, p.pid || '', tiendaNombre(p.tienda), CARGO_N[p.cargo] || '', p.aprobadas, p.ruta, p.evaluadas, p.alPrimero, p.primerIntento, p.intentos, fechaISO(p.ult)]; })));
   }
 
   /* ---------- acciones ---------- */
@@ -367,13 +478,8 @@
       return cargar(true);
     }, function (e) { E.firmando = false; toast(errMsg(e), true); }).then(function () {
       var q = $('es-quiz'); if (q && actual() === l) q.innerHTML = quizHTML(l, estado(l));
+      var s = slide(E.idx), pl = s && s.querySelector('.es-pill-slot'); if (pl && actual() === l) pl.innerHTML = pillEstado(l, estado(l));
     });
-  }
-  function compartir() {
-    var l = actual(); if (!l) return;
-    var link = location.origin + location.pathname + '#escuela?l=' + encodeURIComponent(l.codigo);
-    var txt = 'Escuela Galletti · ' + l.titulo + '\n' + link;
-    window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank', 'noopener');
   }
   function revisarEnlace() {
     var m = /[#&?]l=([^&]+)/.exec(location.hash || ''); if (!m) return;
@@ -393,9 +499,13 @@
     else if (op === 'cerrar') cerrar();
     else if (op === 'sig') mover(1);
     else if (op === 'ant') mover(-1);
-    else if (op === 'play') { var v = $('es-video'); if (v) v.play(); }
+    else if (op === 'play') { if (E.vid) { E.vid.muted = false; E.sonido = true; E.vid.play(); marcarSonido(); } }
+    else if (op === 'sonido') { if (E.vid) { E.vid.muted = false; E.sonido = true; if (E.vid.paused) E.vid.play(); marcarSonido(); } }
+    else if (op === 'hoja') abrirHoja(el.dataset.v);
+    else if (op === 'hoja-x') { var hj = el.closest('.es-hoja'); if (hj) hj.hidden = true; }
+    else if (op === 'csv-intentos') descargarIntentos();
+    else if (op === 'csv-resumen') descargarResumen();
     else if (op === 'firmar') firmar();
-    else if (op === 'compartir') compartir();
     else if (op === 'cambiar') { A.soltarOperador(); rerender(); }
     else if (op === 'persona') {
       var pid = $('es-persona').value, pin = $('es-pin').value.trim();
@@ -424,6 +534,7 @@
   document.addEventListener('change', function (ev) {
     var el = ev.target;
     if (el.dataset && el.dataset.es === 'resp') { E.resp[+el.dataset.i] = +el.dataset.j; }
+    else if (el.dataset && el.dataset.es === 'rf') { E.rf.tienda = ($('es-rt') || {}).value || ''; E.rf.desde = ($('es-rd') || {}).value || ''; rerender(); }
     else if (el.dataset && el.dataset.es === 'fijar-cargo') {
       if (!el.value) return;
       rpc('esc_fijar_cargo', { p_personal: el.dataset.p, p_cargo: el.value }).then(function () { toast('Cargo actualizado'); }, function (e) { toast(errMsg(e), true); rerender(); });
@@ -452,7 +563,7 @@
     else if (ev.key === 'ArrowUp' && !/INPUT|TEXTAREA|SELECT/.test((ev.target.tagName || ''))) { ev.preventDefault(); mover(-1); }
   });
   window.addEventListener('hashchange', function () { if (/^#escuela/.test(location.hash)) revisarEnlace(); else if (E.ov) cerrar(); });
-  document.addEventListener('visibilitychange', function () { var v = $('es-video'); if (document.hidden && v) v.pause(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && E.vid) E.vid.pause(); });
 
   /* ---------- integración con el enrutador ---------- */
   var ICONO = { escuela: '<path d="M2 9l10-5 10 5-10 5-10-5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/><path d="M22 9v6"/>' };
