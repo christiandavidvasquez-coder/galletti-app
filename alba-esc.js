@@ -29,7 +29,7 @@
   var E = {
     sub: 'biblioteca', cat: 'onboarding', cargo: null, q: '', cargado: false, cargando: false, error: null,
     lecciones: [], reg: [], personal: {}, tiendas: {}, base: '', sus: false,
-    ov: null, obs: null, vid: null, sonido: false, lista: [], idx: -1, hls: null, vista: {}, resp: {}, res: null, firmando: false, guionT: null, pendienteAbrir: null,
+    ov: null, obs: null, vid: null, items: [], destino: 0, nsec: 0, sonido: false, lista: [], idx: -1, hls: null, vista: {}, resp: {}, res: null, firmando: false, guionT: null, pendienteAbrir: null,
     rf: { tienda: '', desde: '' },
     verif: null
   };
@@ -215,24 +215,52 @@
   }
 
   /* ---------- reproductor tipo red social: feed vertical con desplazamiento (fuera del ciclo de render de la app) ---------- */
-  function abrir(codigo, grupoClave) {
-    var l = E.lecciones.filter(function (x) { return x.codigo === codigo; })[0]; if (!l) return;
-    var cargo = cargoActivo(), lista = ruta(cargo);
-    if (grupoClave && grupoClave !== 'nuevo') lista = lista.filter(function (x) { return x.funcion === grupoClave; });
-    if (lista.indexOf(l) < 0) lista = [l];
-    E.lista = lista; E.idx = -1;
-    montarFeed();
-    var i = lista.indexOf(l), s = slide(i);
-    if (s) s.scrollIntoView({ block: 'start' });
-    activar(i);
+  /* El feed sigue la ruta completa de la persona, ordenada por sección (función). Lleva una pantalla de aviso al inicio y una al empezar cada sección. */
+  function ordenFeed(cargo) {
+    var r = ruta(cargo), fs = FUNCIONES.concat(r.map(function (l) { return l.funcion; }).filter(function (f, i, a) { return FUNCIONES.indexOf(f) < 0 && a.indexOf(f) === i; }));
+    var items = [{ t: 'intro' }];
+    fs.forEach(function (f) {
+      var g = r.filter(function (l) { return l.funcion === f; }); if (!g.length) return;
+      items.push({ t: 'sec', f: f, n: g.length, k: items.filter(function (x) { return x.t === 'sec'; }).length + 1 });
+      g.forEach(function (l) { items.push({ t: 'lec', l: l }); });
+    });
+    return items;
   }
-  function actual() { return E.lista[E.idx]; }
+  function abrir(codigo) {
+    var l = E.lecciones.filter(function (x) { return x.codigo === codigo; })[0]; if (!l) return;
+    var items = ordenFeed(cargoActivo());
+    if (!items.some(function (x) { return x.l === l; })) items = [{ t: 'intro' }, { t: 'lec', l: l }];
+    E.items = items; E.lista = items.filter(function (x) { return x.t === 'lec'; }).map(function (x) { return x.l; });
+    E.idx = -1; E.destino = items.map(function (x) { return x.l; }).indexOf(l);
+    E.nsec = items.filter(function (x) { return x.t === 'sec'; }).length;
+    montarFeed();
+    activar(0);
+  }
+  function actual() { var it = E.items[E.idx]; return it && it.t === 'lec' ? it.l : null; }
   function slide(i) { return E.ov ? E.ov.querySelector('.es-slide[data-i="' + i + '"]') : null; }
+  function slideAviso(it, i) {
+    if (it.t === 'intro') {
+      return '<section class="es-slide es-aviso" data-i="' + i + '"><div class="es-aviso-in">' +
+        '<span class="es-aviso-k">Escuela Galletti</span>' +
+        '<h2>Antes de empezar</h2>' +
+        '<p>Después de cada video responderás unas preguntas cortas sobre lo que viste. Tus respuestas quedan registradas a tu nombre y forman parte de tu evaluación.</p>' +
+        '<p>Mira con atención: lo que aprendas aquí es la base de tu buen desempeño en Café Galletti.</p>' +
+        '<button class="btn primary es-comenzar" data-es="comenzar">Comenzar</button>' +
+        '<span class="es-aviso-pie">Desliza hacia arriba para pasar de una lección a la siguiente</span></div></section>';
+    }
+    return '<section class="es-slide es-aviso es-aviso-sec" data-i="' + i + '"><div class="es-aviso-in">' +
+      '<span class="es-aviso-k">Sección ' + it.k + ' de ' + E.nsec + '</span>' +
+      '<h2>' + esc(it.f) + '</h2>' +
+      '<p>' + it.n + (it.n === 1 ? ' lección' : ' lecciones') + '. Al final de cada una hay preguntas: presta atención.</p>' +
+      '<span class="es-aviso-pie">Desliza hacia arriba para continuar</span></div></section>';
+  }
   function montarFeed() {
     if (E.ov) { E.ov.remove(); E.ov = null; }
     var ov = document.createElement('div'); ov.id = 'es-ov'; ov.className = 'es-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Escuela Galletti');
     ov.innerHTML = '<div class="es-ov-top"><button class="es-ico" data-es="cerrar" aria-label="Cerrar">✕</button><span class="es-cont" id="es-cont"></span></div>' +
-      '<div class="es-feed" id="es-feed">' + E.lista.map(function (l, i) {
+      '<div class="es-feed" id="es-feed">' + E.items.map(function (it, i) {
+        if (it.t !== 'lec') return slideAviso(it, i);
+        var l = it.l;
         return '<section class="es-slide" data-i="' + i + '"><div class="es-player"><div class="es-portada"><span class="es-thumb-cod">' + esc(l.video || l.codigo) + '</span><span class="es-portada-t">' + esc(l.titulo) + '</span></div></div>' +
           '<div class="es-cap"><div class="sv-cod">' + esc(l.codigo) + ' · v' + esc(l.version) + '</div><h2 class="es-tit">' + esc(l.titulo) + '</h2><span class="es-pill-slot">' + pillEstado(l, estado(l)) + '</span></div>' +
           '<div class="es-side">' +
@@ -242,12 +270,23 @@
       }).join('') + '</div>';
     document.body.appendChild(ov); E.ov = ov; document.body.classList.add('es-abierto');
     ov.addEventListener('contextmenu', function (e) { if (e.target.closest('.es-player')) e.preventDefault(); });
+    var feed = $('es-feed'), tm = null;
+    /* Al soltar el scroll, se activa la pantalla que quedó a la vista: el video arranca solo y el anterior se detiene. */
+    function revisar() { var i = Math.round(feed.scrollTop / Math.max(1, feed.clientHeight)); if (E.items[i]) activar(i); }
+    feed.addEventListener('scroll', function () { clearTimeout(tm); tm = setTimeout(revisar, 120); }, { passive: true });
     if ('IntersectionObserver' in window) {
       E.obs = new IntersectionObserver(function (ents) {
         ents.forEach(function (en) { if (en.isIntersecting && en.intersectionRatio >= 0.6) activar(+en.target.dataset.i); });
-      }, { root: $('es-feed'), threshold: [0.6] });
+      }, { root: feed, threshold: [0.6] });
       ov.querySelectorAll('.es-slide').forEach(function (s) { E.obs.observe(s); });
     }
+  }
+  /* El toque en "Comenzar" desbloquea el sonido del reproductor para todo el recorrido. */
+  function comenzar() {
+    var v = video(); E.sonido = true; v.muted = false;
+    try { var p = v.play(); if (p && p.catch) p.catch(function () { /* sin fuente todavía: basta con el toque */ }); } catch (e) { /* nada */ }
+    var d = E.destino > 0 ? E.destino : 1, s = slide(d);
+    if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   function cerrar() {
     detener();
@@ -286,11 +325,12 @@
   }
   function marcarSonido() { var b = E.ov && E.ov.querySelector('.es-activo .es-sonido'); if (b) b.hidden = !(E.vid && E.vid.muted); }
   function activar(i) {
-    if (i === E.idx || !E.lista[i]) return;
+    if (i === E.idx || !E.items[i]) return;
     detener();
     E.idx = i; E.resp = {}; E.res = null;
-    var l = actual(), s = slide(i); if (!s) return;
-    var c = $('es-cont'); if (c) c.textContent = (i + 1) + ' de ' + E.lista.length;
+    var l = actual(), s = slide(i), c = $('es-cont');
+    if (!l || !s) { if (c) c.textContent = ''; return; }
+    if (c) c.textContent = (E.lista.indexOf(l) + 1) + ' de ' + E.lista.length;
     try { history.replaceState(null, '', '#escuela?l=' + encodeURIComponent(l.codigo)); } catch (e) { /* nada */ }
     var capa = document.createElement('div'); capa.className = 'es-activo';
     var player = s.querySelector('.es-player');
@@ -373,7 +413,9 @@
       return cargarHls().then(function (Hls) {
         if (!Hls || !Hls.isSupported()) throw { message: 'Este navegador no puede reproducir el video' };
         if (idx !== E.idx) return;
-        E.hls = new Hls({ maxBufferLength: 20 }); E.hls.loadSource(url); E.hls.attachMedia(v); return true;
+        E.hls = new Hls({ maxBufferLength: 20 }); E.hls.loadSource(url); E.hls.attachMedia(v);
+        var h = E.hls;
+        return new Promise(function (ok) { h.on(Hls.Events.MANIFEST_PARSED, function () { ok(true); }); h.on(Hls.Events.ERROR, function (ev, d) { if (d && d.fatal) ok(false); }); });
       });
     }).then(function (ok) {
       if (!ok || idx !== E.idx) return;
@@ -495,7 +537,8 @@
     if (op === 'sub') { E.sub = el.dataset.v; E.verif = null; rerender(); }
     else if (op === 'cat') { E.cat = el.dataset.v; rerender(); }
     else if (op === 'cargo') { E.cargo = el.dataset.v || ''; rerender(); }
-    else if (op === 'abrir') abrir(el.dataset.c, el.dataset.g);
+    else if (op === 'abrir') abrir(el.dataset.c);
+    else if (op === 'comenzar') comenzar();
     else if (op === 'cerrar') cerrar();
     else if (op === 'sig') mover(1);
     else if (op === 'ant') mover(-1);
