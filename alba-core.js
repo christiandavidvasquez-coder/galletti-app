@@ -193,17 +193,29 @@
       '<label class="f" for="alba-pass" style="margin-top:12px">Contraseña</label><input class="inp" id="alba-pass" type="password" autocomplete="current-password" required>' +
       '<p class="alba-login-msg" id="alba-login-msg" role="alert">' + (msg || '') + '</p>' +
       '<button class="btn primary" type="submit" style="width:100%;margin-top:8px">Entrar</button></form>' +
-      '<p class="small muted" style="margin-top:14px">Las cuentas las crea la central. Si olvidó su contraseña, avise al supervisor.</p></div>';
+      '<p class="small" style="margin-top:12px"><a href="#" id="alba-olvide">¿Olvidó su contraseña?</a></p>' +
+      '<p class="small muted" style="margin-top:6px">Las cuentas las crea la central.</p></div>';
     d.hidden = false;
     document.getElementById('alba-login-form').onsubmit = function (ev) {
       ev.preventDefault();
       var m = document.getElementById('alba-login-msg'); m.textContent = 'Entrando...';
       sb.auth.signInWithPassword({ email: document.getElementById('alba-email').value.trim(), password: document.getElementById('alba-pass').value }).then(function (r) {
-        if (r.error) { m.textContent = /Invalid login/i.test(r.error.message) ? 'Usuario o contraseña incorrectos.' : 'No se pudo entrar: ' + r.error.message; return; }
+        if (r.error) { m.textContent = /Invalid login/i.test(r.error.message) ? 'Usuario o contraseña incorrectos.' : sinBase(r.error) ? MSG_SIN_BASE : 'No se pudo entrar: ' + r.error.message; return; }
         iniciar(r.data.session);
-      });
+      }, function () { m.textContent = MSG_SIN_BASE; });
+    };
+    document.getElementById('alba-olvide').onclick = function (ev) {
+      ev.preventDefault();
+      var m = document.getElementById('alba-login-msg'), em = document.getElementById('alba-email').value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { m.textContent = 'Escriba primero su correo arriba y vuelva a tocar "¿Olvidó su contraseña?".'; document.getElementById('alba-email').focus(); return; }
+      m.textContent = 'Enviando...';
+      sb.auth.resetPasswordForEmail(em, { redirectTo: location.origin + location.pathname }).then(function (r) {
+        m.textContent = r.error ? (sinBase(r.error) ? MSG_SIN_BASE : 'No se pudo enviar: ' + r.error.message) : 'Si el correo tiene cuenta en Alba, llegará un enlace para crear una contraseña nueva. Revise también la carpeta de correo no deseado.';
+      }, function () { m.textContent = MSG_SIN_BASE; });
     };
   }
+  var MSG_SIN_BASE = 'La base de datos no responde (puede estar en pausa o sin conexión a internet). Intente de nuevo en unos minutos; si sigue igual, avise a la central.';
+  function sinBase(e) { var t = String((e && (e.message || e.code || e.status)) || ''); return /fetch|network|timeout|503|502|504|521|522|paused|ECONN/i.test(t) || (e && (e.status === 0 || e.status >= 500)); }
   function pantallaNuevaClave() {
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* sin historial */ }
     var d = document.createElement('div'); d.id = 'alba-clave'; d.className = 'alba-login-wrap';
@@ -231,6 +243,7 @@
     Alba.sesion = sesion;
     var email = (sesion.user.email || '').toLowerCase();
     return sb.from('docs').select('data').eq('col', 'perfiles').eq('id', email).maybeSingle().then(function (r) {
+      if (r.error && (sinBase(r.error) || !r.error.code)) { pantallaLogin(MSG_SIN_BASE); return; }
       if (r.error || !r.data || r.data.data.activo === false) {
         sb.auth.signOut(); pantallaLogin('Su cuenta existe pero no tiene un perfil activo en Alba. Pida a la central que la habilite.'); return;
       }
@@ -240,7 +253,7 @@
       ocultarLogin(); document.body.classList.add('alba-rol-' + Alba.perfil.rol);
       listo();
       if (esRecuperacion) { esRecuperacion = false; pantallaNuevaClave(); }
-    });
+    }, function () { pantallaLogin(MSG_SIN_BASE); });
   }
   Alba.salir = function () { Alba.soltarOperador(); sb.auth.signOut().then(function () { location.reload(); }); };
 

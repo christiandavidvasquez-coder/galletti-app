@@ -20,7 +20,7 @@
 .alba-bar { height: 8px; background: var(--surface-2); position: relative; min-width: 120px; }
 .alba-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
 .alba-fam { color: var(--accent); text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; }
-@media (max-width: 760px) { .alba-usuario { display: none; } }
+@media (max-width: 760px) { .alba-usuario { margin-left: auto; } .alba-usuario .au-n, .alba-usuario .au-s { display: none; } .alba-usuario .btn { padding: 4px 8px; } }
 
 .nav-bot { overflow-x: auto; scrollbar-width: none; }
 .nav-bot::-webkit-scrollbar { display: none; }
@@ -134,8 +134,11 @@ body.es-abierto { overflow: hidden; }
 .es-g-ojo .es-g-main { color: #7A5A20; }
 .es-ojo { display: inline-block; background: #9C7A41; color: #fff; font-weight: 700; letter-spacing: .12em; padding: 2px 10px; margin-bottom: 12px; }
 @keyframes es-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.es-cap { position: absolute; left: 0; right: 76px; bottom: 0; z-index: 4; padding: 40px 14px calc(18px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(#0000, #000c); pointer-events: none; }
-.es-cap .sv-cod { color: #ccc; font-size: .72rem; }
+.es-cap { position: absolute; left: 0; right: 76px; bottom: 0; z-index: 4; padding: 40px 14px calc(18px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(#0000, #000d 38%); pointer-events: none; }
+.es-cap .sv-cod { color: #ddd; font-size: .72rem; }
+.es-accion > span:last-child { background: #000b; padding: 1px 7px; border-radius: 8px; }
+.es-op.es-elegida { outline: 2px solid var(--accent-line); border-radius: 8px; }
+.es-tu { display: inline-block; margin-left: 6px; font-size: .72rem; font-weight: 700; color: var(--accent-line); }
 .es-tit { font-family: var(--font-head); font-weight: 400; font-size: 1.3rem; margin: 4px 0 6px; color: #fff; text-shadow: 0 0 4px #000; }
 .es-side { position: absolute; right: 10px; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); z-index: 5; display: flex; flex-direction: column; gap: 16px; }
 .es-accion { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; background: transparent; color: #fff; font: inherit; font-size: .72rem; cursor: pointer; text-shadow: 0 0 3px #000; }

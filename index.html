@@ -1,4 +1,5 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}.inicio-cuenta { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+</style></head><body>
 <title>Alba · Café Galletti</title>
 <meta name="theme-color" content="#1B2A4A"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/alba-192.png"><link rel="apple-touch-icon" href="icons/alba-192.png"><link rel="stylesheet" href="alba.css"><script>window.ALBA_NOMBRE="Alba";</script><script src="config.js"></script><script src="seed-kits.js"></script><script src="seed-sup.js"></script><script src="vendor/supabase.js"></script><script src="alba-core.js"></script><script src="alba-sup.js"></script><script src="alba-esc.js"></script><script src="alba-ops.js"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Source+Sans+3:wght@400;600;700&display=swap">
@@ -1502,12 +1503,12 @@ var LocalStore = (function () {
     $('banner').hidden = false;
   }
   var recomputeQueued = false;
-  function scheduleRecompute() { if (recomputeQueued) return; recomputeQueued = true; setTimeout(function () { recomputeQueued = false; recompute(); }, 30); }
-  function recompute() {
+  function scheduleRecompute() { if (recomputeQueued) return; recomputeQueued = true; setTimeout(function () { recomputeQueued = false; recompute(true); }, 30); }
+  function recompute(remoto) {
     App.S = E.prepare(App.raw);
     var ids = E.tiendasOrden(App.S), act = E.tiendasActivas(App.S);
     if (!App.tienda || !App.S.tiendas[App.tienda]) App.tienda = ids.indexOf(store('tienda')) >= 0 ? store('tienda') : act[0] || ids[0] || null;
-    render();
+    render(remoto === true);
   }
   function applyRO() {
     var ro = !App.canWrite;
@@ -1560,15 +1561,54 @@ var LocalStore = (function () {
     rutas().filter(function (r) { return r[0] !== 'inicio'; }).forEach(function (r) {
       h += '<a class="inicio-btn" href="#' + r[0] + '"><span class="inicio-ico">' + icon(r[2]) + '</span><span class="inicio-txt"><b>' + esc(r[1]) + '</b><span>' + esc(INICIO_D[r[0]] || '') + '</span></span></a>';
     });
+    if (A && A.modo === 'red' && A.perfil) h += '</div><div class="inicio-cuenta muted small">Sesión de <b>' + esc(A.perfil.nombre || A.perfil.email || '') + '</b>' + (A.perfil.nombre && A.perfil.email ? ' (' + esc(A.perfil.email) + ')' : '') + ' · ' + esc(A.rol ? A.rol() : '') + ' <button class="btn sm" data-op="salir">Cerrar sesión</button>';
     return h + '</div></div>';
   }
   function navHTML(top) {
-    return rutas().filter(function (r) { return !(top && r[0] === 'inicio'); }).map(function (r) { return '<a href="#' + r[0] + '"' + (App.route === r[0] ? ' aria-current="page"' : '') + '>' + icon(r[2]) + '<span>' + r[1] + '</span></a>'; }).join('');
+    var rs = rutas(), item = function (r) { return '<a href="#' + r[0] + '"' + (App.route === r[0] ? ' aria-current="page"' : '') + '>' + icon(r[2]) + '<span>' + r[1] + '</span></a>'; };
+    if (top) return rs.filter(function (r) { return r[0] !== 'inicio'; }).map(item).join('');
+    // barra inferior del teléfono: Inicio (con todos los botones) + 3 secciones, siempre incluida la actual
+    var ini = rs.filter(function (r) { return r[0] === 'inicio'; }), resto = rs.filter(function (r) { return r[0] !== 'inicio'; }), vis = resto.slice(0, 3);
+    if (App.route !== 'inicio' && !vis.some(function (r) { return r[0] === App.route; })) { var act = resto.filter(function (r) { return r[0] === App.route; })[0]; if (act) vis[vis.length - 1] = act; }
+    return ini.concat(vis).map(item).join('');
   }
+
   window.addEventListener('hashchange', function () { readHash(); App.dirty = {}; render(); var v = $('view'); if (v) { v.focus({ preventScroll: true }); window.scrollTo(0, 0); } });
 
+  /* ---------- conservación de lo escrito ante cambios en vivo de otros dispositivos ----------
+     Se anota cada campo de #view que la persona toca (input/change). Un redibujo "remoto"
+     (llegó un cambio de la base) devuelve esos valores a los campos nuevos equivalentes.
+     Cualquier acción de la persona (botón) limpia la lista: lo guardado manda desde ahí. */
+  var ESCRITO = {}, ATTRS_CLAVE = ['data-op', 'data-sv', 'data-es', 'data-act', 'data-k', 'data-i', 'data-j', 'data-f', 'data-p', 'data-kit', 'name'];
+  function firmaCampo(el) {
+    if (el.id) return '#' + el.id;
+    var f = el.tagName + '|' + (el.type || '') + ATTRS_CLAVE.map(function (a) { return '|' + (el.getAttribute(a) || ''); }).join('');
+    if (el.type === 'radio' || el.type === 'checkbox') f += '|' + el.value;
+    return f;
+  }
+  function claveCampo(el, v) {
+    var f = firmaCampo(el); if (f.charAt(0) === '#') return f;
+    var n = 0, todos = v.querySelectorAll(el.tagName); for (var i = 0; i < todos.length && todos[i] !== el; i++) if (firmaCampo(todos[i]) === f) n++;
+    return f + '|' + n;
+  }
+  function anotarEscrito(t) {
+    var v = $('view'); if (!v || !t || !t.tagName || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !v.contains(t) || t.type === 'file') return;
+    ESCRITO[claveCampo(t, v)] = (t.type === 'checkbox' || t.type === 'radio') ? { c: t.checked } : { v: t.value };
+  }
+  function devolverEscrito(v) {
+    var ks = Object.keys(ESCRITO); if (!ks.length) return;
+    v.querySelectorAll('input,textarea,select').forEach(function (el) {
+      var k = claveCampo(el, v), x = ESCRITO[k]; if (!x) return;
+      if ('c' in x) el.checked = x.c; else if (el.value !== x.v) el.value = x.v;
+    });
+  }
+  document.addEventListener('input', function (ev) { anotarEscrito(ev.target); }, true);
+  document.addEventListener('change', function (ev) { anotarEscrito(ev.target); }, true);
+  document.addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('button,a[href],[data-op],[data-sv],[data-es],[data-act]'); if (b && !/^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(b.tagName)) ESCRITO = {}; }, true);
+  window.addEventListener('hashchange', function () { ESCRITO = {}; });
+
   /* ---------- render principal con conservación de lo que se está escribiendo ---------- */
-  function render() {
+  function render(remoto) {
     $('nav-top').innerHTML = navHTML(true); $('nav-bot').innerHTML = navHTML();
     var v = $('view'), act = document.activeElement, actId = act && v.contains(act) ? act.id : null, sel = null;
     try { if (actId && act.selectionStart != null) sel = [act.selectionStart, act.selectionEnd]; } catch (e) { sel = null; }
@@ -1582,6 +1622,7 @@ var LocalStore = (function () {
     else if (App.route === 'equipo') html = viewEquipo();
     else html = viewTienda();
     v.innerHTML = html;
+    if (remoto === true) devolverEscrito(v); else ESCRITO = {};
     Object.keys(App.dirty).forEach(function (id) {
       var el = $(id); if (!el || !v.contains(el)) return;
       if (el.type === 'checkbox' || el.type === 'radio') el.checked = App.dirty[id]; else el.value = App.dirty[id];
@@ -2495,7 +2536,7 @@ var LocalStore = (function () {
   document.addEventListener('toggle', function (ev) { var d = ev.target; if (d.dataset && d.dataset.acc) App.acc[d.dataset.acc] = d.open; }, true);
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && App.sheet) closeSheet(); });
 
-  window.AlbaApp = App; window.AlbaRender = render; window.AlbaToast = toast; window.AlbaIcon = icon;
+  window.AlbaApp = App; window.AlbaRender = render; window.AlbaRenderRemoto = function () { render(true); }; window.AlbaToast = toast; window.AlbaIcon = icon;
   if (window.Alba && Alba.listo) Alba.listo.then(function () { readHash(); render(); });
   window.addEventListener('alba-rol', function () { readHash(); render(); });
   /* ---------- arranque ---------- */
