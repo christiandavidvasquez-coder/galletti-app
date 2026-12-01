@@ -179,6 +179,7 @@
   if (!configurado) { Alba.modo = 'demo'; return; }
 
   /* ---------- sesión ---------- */
+  var esRecuperacion = /type=recovery/.test(location.hash || '') || /type=recovery/.test(location.search || '');
   var sb = Alba.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'alba-sesion' } });
   var listo, alListo = new Promise(function (r) { listo = r; });
   var store = null;
@@ -203,6 +204,27 @@
       });
     };
   }
+  function pantallaNuevaClave() {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* sin historial */ }
+    var d = document.createElement('div'); d.id = 'alba-clave'; d.className = 'alba-login-wrap';
+    d.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:16px';
+    d.innerHTML = '<div class="alba-login-card card" style="max-width:380px;width:100%"><h1>Nueva contraseña</h1><p class="muted">Escriba la contraseña que usará desde ahora para entrar a Alba.</p>' +
+      '<form id="alba-clave-form"><label class="f" for="alba-clave1">Nueva contraseña (mínimo 8 caracteres)</label><input class="inp" id="alba-clave1" type="password" autocomplete="new-password" minlength="8" required>' +
+      '<label class="f" for="alba-clave2" style="margin-top:12px">Repítala</label><input class="inp" id="alba-clave2" type="password" autocomplete="new-password" minlength="8" required>' +
+      '<p class="alba-login-msg" id="alba-clave-msg" role="alert"></p><button class="btn primary" type="submit" style="width:100%;margin-top:8px">Guardar contraseña</button></form></div>';
+    document.body.appendChild(d);
+    document.getElementById('alba-clave-form').onsubmit = function (ev) {
+      ev.preventDefault();
+      var c1 = document.getElementById('alba-clave1').value, c2 = document.getElementById('alba-clave2').value, m = document.getElementById('alba-clave-msg');
+      if (c1.length < 8) { m.textContent = 'Use al menos 8 caracteres.'; return; }
+      if (c1 !== c2) { m.textContent = 'Las dos contraseñas no coinciden.'; return; }
+      m.textContent = 'Guardando...';
+      sb.auth.updateUser({ password: c1 }).then(function (r) {
+        if (r.error) { m.textContent = 'No se pudo guardar: ' + r.error.message; return; }
+        d.querySelector('.card').innerHTML = '<h1>Contraseña guardada</h1><p class="muted">Úsela desde ahora para entrar a Alba.</p><button class="btn primary" type="button" style="width:100%;margin-top:8px" id="alba-clave-ok">Continuar</button>'; document.getElementById('alba-clave-ok').onclick = function () { d.remove(); };
+      });
+    };
+  }
   function ocultarLogin() { var d = document.getElementById('alba-login'); if (d) d.hidden = true; }
 
   function iniciar(sesion) {
@@ -217,6 +239,7 @@
       store = crearStore(sb); Alba.store = store;
       ocultarLogin(); document.body.classList.add('alba-rol-' + Alba.perfil.rol);
       listo();
+      if (esRecuperacion) { esRecuperacion = false; pantallaNuevaClave(); }
     });
   }
   Alba.salir = function () { Alba.soltarOperador(); sb.auth.signOut().then(function () { location.reload(); }); };

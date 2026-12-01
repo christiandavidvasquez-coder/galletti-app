@@ -36,7 +36,7 @@
   var RUTAS = [
     ['operacion', 'Operación', 'box', function () { return !A.es('auditor'); }],
     ['red', 'Red', 'flag', function () { return A.es('central', 'gerencia', 'supervisor', 'oficina', 'licenciatario'); }],
-    ['catalogo', 'Catálogo', 'list', function () { return A.es('central', 'gerencia'); }]
+    ['catalogo', 'Catálogo', 'list', function () { return A.es('central', 'gerencia', 'oficina'); }]
   ];
   var ICONOS = {
     box: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',
@@ -299,9 +299,9 @@
 
   /* ---------- RED ---------- */
   function viewRed() {
-    var h = head('Red de tiendas') + '<section class="card" style="margin-bottom:14px">' + subtabs('red', [['tablero', 'Tablero'], ['exportar', 'Exportar a Contífico'], ['archivo', 'Archivo', function () { return A.es('central', 'gerencia'); }]]) + '</section>';
+    var h = head('Red de tiendas') + '<section class="card" style="margin-bottom:14px">' + subtabs('red', [['tablero', 'Tablero'], ['exportar', 'Exportar a Contífico'], ['archivo', 'Archivo', function () { return A.es('central', 'gerencia', 'oficina'); }]]) + '</section>';
     if (O.sub.red === 'exportar') return h + viewExportar();
-    if (O.sub.red === 'archivo' && A.es('central', 'gerencia')) return h + viewArchivo();
+    if (O.sub.red === 'archivo' && A.es('central', 'gerencia', 'oficina')) return h + viewArchivo();
     return h + viewTablero();
   }
   function rango(idD, idH) { var d = ($(idD) || {}).value || O[idD] || addDays(hoy(), -6), hh = ($(idH) || {}).value || O[idH] || hoy(); O[idD] = d; O[idH] = hh; return [d, hh]; }
@@ -385,9 +385,24 @@
     return r.map(function (x) { return x.map(function (c) { return String(c).replace(/;/g, ','); }).join(';'); }).join('\n');
   }
 
+  /* ---------- solo lectura (rol oficina: cuenta demo de la Gerencia) ---------- */
+  var RO_OPS = ['sub', 'arch-dl', 'arch-todo', 'arch-uso', 'salir'];
+  function soloLectura() {
+    if (!A.es('oficina')) return;
+    var v = document.querySelector('main') || document.body, ruta = (App() && App().route) || '';
+    if (ruta === 'catalogo' || (ruta === 'red' && O.sub.red === 'archivo')) {
+      v.querySelectorAll('[data-op], button[data-sv]').forEach(function (b) { if (RO_OPS.indexOf(b.dataset.op) < 0) { b.disabled = true; b.title = 'Cuenta de solo lectura'; } });
+      v.querySelectorAll('textarea, input:not([type=search]), select').forEach(function (el) { if (!el.closest('.alba-tabs')) { if (el.tagName === 'TEXTAREA' || el.type === 'text' || el.type === 'number' || el.type === 'email') el.readOnly = true; else el.disabled = true; } });
+    }
+    if (!document.getElementById('alba-ro-aviso')) {
+      var top = document.querySelector('header.top .wrap'); if (!top) return;
+      var t = document.createElement('span'); t.id = 'alba-ro-aviso'; t.className = 'pill gold'; t.textContent = 'Solo lectura'; top.appendChild(t);
+    }
+  }
+
   /* ---------- CATÁLOGO ---------- */
   function viewCatalogo() {
-    var h = head('Catálogo y accesos') + '<section class="card" style="margin-bottom:14px">' + subtabs('catalogo', [['kits', 'Kits'], ['reglas', 'Causas y bodegas'], ['personal', 'Personal y PIN'], ['plantillas', 'Plantillas, ciclo y textos'], ['cuentas', 'Cuentas', function () { return A.modo === 'red'; }]]) + '</section>';
+    var h = head('Catálogo y accesos') + '<section class="card" style="margin-bottom:14px">' + subtabs('catalogo', [['kits', 'Kits'], ['reglas', 'Causas y bodegas'], ['personal', 'Personal y PIN'], ['plantillas', 'Plantillas, ciclo y textos'], ['cuentas', 'Cuentas', function () { return A.modo === 'red' && !A.es('oficina'); }]]) + '</section>';
     var s = O.sub.catalogo;
     if (s === 'plantillas') return h + (window.AlbaSup ? AlbaSup.vistaCatalogo() : '');
     if (s === 'reglas') {
@@ -599,6 +614,7 @@
       suscribir();
       if (window.AlbaSup) AlbaSup.despues();
       if (window.AlbaEsc) AlbaEsc.despues();
+      soloLectura();
     },
     suscribir: suscribir
   };
