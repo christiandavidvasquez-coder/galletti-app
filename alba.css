@@ -162,3 +162,13 @@ body.es-abierto { overflow: hidden; }
 }
 @media print { .es-ov { display: none !important; } }
 .es-thumb { aspect-ratio: 3 / 4; }
+.es-aviso { align-items: center; background: radial-gradient(circle at 50% 30%, #1B2A4A, #0E1626 70%); }
+.es-aviso::before { content: ''; position: absolute; inset: 14% 14% 40%; background: url('icons/gallo-claro.png') center / contain no-repeat; opacity: .07; }
+.es-aviso-in { position: relative; max-width: 420px; padding: 24px 28px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.es-aviso-in h2 { font-family: var(--font-head); font-weight: 400; font-size: 1.8rem; margin: 0; color: #F6F1E7; }
+.es-aviso-in p { margin: 0; line-height: 1.5; color: #D9DDE6; }
+.es-aviso-k { font-size: .72rem; letter-spacing: .16em; text-transform: uppercase; color: var(--accent-line); border-bottom: 1px solid var(--accent-line); padding-bottom: 4px; }
+.es-aviso-pie { margin-top: 18px; font-size: .75rem; color: #9AA3B5; }
+.es-comenzar { margin-top: 10px; min-width: 180px; min-height: 48px; font-size: 1rem; }
+.es-aviso-sec .es-aviso-in h2 { font-size: 2.1rem; }
+
