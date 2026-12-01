@@ -252,6 +252,9 @@
     h += '<section class="card" style="margin-top:14px"><h2>Personas por franja</h2>' + (Object.keys(fr).length ? tabla(['Hora', 'Mesas', 'Personas', 'Para llevar', ''], Object.keys(fr).sort().map(function (k) {
       return [k, fr[k].m, fr[k].p, fr[k].l, '<div class="alba-bar"><i style="width:' + (fr[k].p / max * 100) + '%"></i></div>'];
     }), [1, 2, 3]) : vacio('Sin registros en esta fecha.')) + '</section>';
+    var cz = diaCruce(t, O.fecha);
+    h += '<section class="card" style="margin-top:14px"><h2>Cruce con ventas</h2>' + (cz.kits != null ? kpis([['Kits vendidos', fmt(cz.kits)], ['Clientes (mesa + llevar)', cz.clientes], ['Kits por cliente', cz.kpc == null ? '-' : fmt(cz.kpc)]]) :
+      '<p class="muted small">Las ventas de este día se cargan desde Contífico al día siguiente, cuando todas las tiendas cerraron. Al cargarlas, aquí aparece el cruce con mesas y personas.</p>') + '</section>';
     return h;
   }
   function mapaContifico() { var m = {}; kitsActivos().forEach(function (k) { (k.contifico || []).forEach(function (c) { var u = String(c.codigo).toUpperCase(); (m[u] = m[u] || []).push({ kit: k.codigo, f: +c.factor || 1 }); }); }); return m; }
@@ -272,7 +275,9 @@
   }
   function viewVentas(t) {
     var v = O.ventas[k2(t, O.fecha)], p = O.ventasParse;
-    var h = '<section class="card" style="margin-bottom:14px"><h2>Ventas del día desde Contífico</h2><p class="muted small">Pegue el reporte "Ventas por productos/servicios" filtrado por tienda y fecha (código y cantidad; CSV, punto y coma o tabulado). Cada código se convierte en kits con la equivalencia del catálogo.</p>' +
+    var ayer = addDays(hoy(), -1), h = '';
+    if (O.fecha === hoy()) h += '<div class="alert-box info" style="margin-bottom:14px">Las ventas de Contífico se cargan al día siguiente, cuando todas las tiendas cerraron. ' + (O.ventas[k2(t, ayer)] ? 'Las de ayer ya están cargadas.' : '<b>Faltan las ventas de ayer.</b>') + ' <button class="btn sm" data-op="vt-ayer">Ir a las ventas de ayer</button></div>';
+    h += '<section class="card" style="margin-bottom:14px"><h2>Ventas del ' + (O.fecha === hoy() ? 'día' : esc(O.fecha)) + ' desde Contífico</h2><p class="muted small">Pegue el reporte "Ventas por productos/servicios" filtrado por tienda y fecha (código y cantidad; CSV, punto y coma o tabulado). Cada código se convierte en kits con la equivalencia del catálogo.</p>' +
       '<textarea class="inp alba-txt" id="vt-txt" placeholder="codigo;cantidad&#10;DSFCU02;7&#10;DDPMP01;12"></textarea>' +
       '<div class="row" style="justify-content:flex-start;gap:10px;margin-top:10px"><button class="btn sm" data-op="vt-rev">Revisar</button><button class="btn primary" data-op="vt-save"' + (p && Object.keys(p.kits).length ? '' : ' disabled') + '>Guardar ventas del día</button></div>';
     if (p) {
@@ -297,9 +302,51 @@
     return h;
   }
 
+  /* ---------- mesas y personas cruzadas con las ventas de Contífico (que se cargan al día siguiente, con todas las tiendas cerradas) ---------- */
+  function diaCruce(t, f) {
+    var r = paxDia(t, f), a = { mesas: 0, pers: 0, llevar: 0, kits: null, hora: null };
+    r.forEach(function (x) { if (x.c === 'mesa') { a.mesas++; a.pers += x.p; } else a.llevar++; });
+    var v = O.ventas[k2(t, f)];
+    if (v) { a.kits = Object.keys(v.lineas || {}).reduce(function (s2, k) { return s2 + (+v.lineas[k] || 0); }, 0); a.hora = v.hora; }
+    a.clientes = a.pers + a.llevar;
+    a.kpc = a.kits != null && a.clientes ? a.kits / a.clientes : null;
+    return a;
+  }
+  function filasHistorico(d, hh, tsel) {
+    var out = [];
+    for (var f = hh; f >= d && out.length < 2000; f = addDays(f, -1)) tiendas().forEach(function (t) {
+      if (tsel && t.id !== tsel) return;
+      var a = diaCruce(t.id, f); if (!a.mesas && !a.llevar && a.kits == null) return;
+      out.push({ f: f, t: t, a: a });
+    });
+    return out;
+  }
+  function viewHistorico() {
+    var r = rango('hi-d', 'hi-h'), d = r[0], hh = r[1], tsel = O.hiT || '';
+    var h = '<section class="card" style="margin-bottom:14px"><p class="muted small" style="margin-top:0">Las mesas y personas se registran durante el día; las ventas de Contífico se cargan al día siguiente, cuando todas las tiendas cerraron. Aquí se cruzan por fecha y queda el histórico.</p><div class="toolbar">' +
+      '<div class="fld"><label class="f" for="hi-d">Desde</label><input class="inp" type="date" id="hi-d" data-op="rango" value="' + d + '"></div><div class="fld"><label class="f" for="hi-h">Hasta</label><input class="inp" type="date" id="hi-h" data-op="rango" value="' + hh + '"></div>' +
+      '<div class="fld"><label class="f" for="hi-t">Tienda</label><select class="inp" id="hi-t" data-op="hi-t"><option value="">Todas</option>' + tiendas().map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.id === tsel ? ' selected' : '') + '>' + esc(t.codigo + ' ' + t.nombre) + '</option>'; }).join('') + '</select></div>' +
+      '<button class="btn" data-op="hi-dl">Descargar para Excel</button></div></section>';
+    var fs = filasHistorico(d, hh, tsel), tot = { mesas: 0, pers: 0, llevar: 0, kits: 0, cli: 0 }, pend = 0;
+    fs.forEach(function (x) { tot.mesas += x.a.mesas; tot.pers += x.a.pers; tot.llevar += x.a.llevar; if (x.a.kits != null) { tot.kits += x.a.kits; tot.cli += x.a.clientes; } else if (x.f < hoy()) pend++; });
+    h += kpis([['Mesas', tot.mesas], ['Personas en mesa', tot.pers], ['Para llevar', tot.llevar], ['Kits por cliente', tot.cli ? fmt(tot.kits / tot.cli) : '-'], ['Días sin ventas cargadas', pend, pend ? 'warn' : 'ok']]);
+    h += '<section class="card" style="margin-top:14px"><h2>Día por día</h2>' + (fs.length ? tabla(['Fecha', 'Tienda', 'Mesas', 'Personas', 'Pers./mesa', 'Para llevar', 'Kits vendidos', 'Kits por cliente', 'Ventas'], fs.map(function (x) {
+      var a = x.a, est = a.kits != null ? '<span class="pill ok">Cargadas</span>' : x.f >= hoy() ? '<span class="muted small">Se cargan mañana</span>' : '<span class="pill warn">Pendiente</span>';
+      return [x.f, esc(x.t.codigo + ' ' + x.t.nombre), a.mesas, a.pers, a.mesas ? fmt(a.pers / a.mesas) : '-', a.llevar, a.kits == null ? '-' : fmt(a.kits), a.kpc == null ? '-' : fmt(a.kpc), est];
+    }), [2, 3, 4, 5, 6, 7]) : vacio('Sin registros en el período.')) + '<p class="muted small" style="margin-top:10px">Kits por cliente = kits vendidos ÷ (personas en mesa + pedidos para llevar). Los datos quedan en línea hasta que la central archiva el mes en Red, Archivo; después quedan en el archivo descargado.</p></section>';
+    return h;
+  }
+  function csvHistorico() {
+    var r = rango('hi-d', 'hi-h'), q = function (v) { v = v == null ? '' : String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var rows = [['fecha', 'tienda', 'mesas', 'personas_en_mesa', 'personas_por_mesa', 'para_llevar', 'kits_vendidos', 'kits_por_cliente', 'ventas_cargadas']];
+    filasHistorico(r[0], r[1], O.hiT || '').forEach(function (x) { var a = x.a; rows.push([x.f, x.t.codigo + ' ' + x.t.nombre, a.mesas, a.pers, a.mesas ? (a.pers / a.mesas).toFixed(2).replace('.', ',') : '', a.llevar, a.kits == null ? '' : String(a.kits).replace('.', ','), a.kpc == null ? '' : a.kpc.toFixed(2).replace('.', ','), a.kits != null ? 'si' : 'no']); });
+    return rows.map(function (rw) { return rw.map(q).join(';'); }).join('\r\n');
+  }
+
   /* ---------- RED ---------- */
   function viewRed() {
-    var h = head('Red de tiendas') + '<section class="card" style="margin-bottom:14px">' + subtabs('red', [['tablero', 'Tablero'], ['exportar', 'Exportar a Contífico'], ['archivo', 'Archivo', function () { return A.es('central', 'gerencia', 'oficina'); }]]) + '</section>';
+    var h = head('Red de tiendas') + '<section class="card" style="margin-bottom:14px">' + subtabs('red', [['tablero', 'Tablero'], ['historico', 'Mesas y ventas'], ['exportar', 'Exportar a Contífico'], ['archivo', 'Archivo', function () { return A.es('central', 'gerencia', 'oficina'); }]]) + '</section>';
+    if (O.sub.red === 'historico') return h + viewHistorico();
     if (O.sub.red === 'exportar') return h + viewExportar();
     if (O.sub.red === 'archivo' && A.es('central', 'gerencia', 'oficina')) return h + viewArchivo();
     return h + viewTablero();
@@ -455,7 +502,7 @@
     var el = ev.target.closest('[data-op]'); if (!el) return;
     var op = el.dataset.op;
     if (op === 'sh-close') { if (ev.target === el || el.tagName === 'BUTTON') cerrarHoja(); return; }
-    if (['tienda', 'fecha', 'rango', 'ln'].indexOf(op) >= 0) return;
+    if (['tienda', 'fecha', 'rango', 'ln', 'hi-t'].indexOf(op) >= 0) return;
     ev.preventDefault();
     switch (op) {
       case 'sub': O.sub[el.dataset.r] = el.dataset.v; if (el.dataset.r === 'operacion') ls('sub_operacion', el.dataset.v); O.ventasParse = null; rerender(); break;
@@ -486,6 +533,8 @@
         guardar(function () { return db().collection('pax').doc(id).set({ tienda: t2, fecha: O.fecha, reg: reg }); }, (+el.dataset.n) + (el.dataset.n === '1' ? ' persona' : ' personas') + (O.canal === 'mesa' ? ' en mesa' : ' para llevar'));
         break;
       }
+      case 'vt-ayer': O.fecha = addDays(hoy(), -1); O.lineas = []; O.ventasParse = null; rerender(); break;
+      case 'hi-dl': { var rr = rango('hi-d', 'hi-h'); if (window.Alba && Alba.descargar) Alba.descargar('alba_mesas_ventas_' + rr[0] + '_' + rr[1] + '.csv', '\ufeff' + csvHistorico()); break; }
       case 'vt-rev': O.ventasParse = parseVentas(($('vt-txt') || {}).value || ''); O.vtTxt = ($('vt-txt') || {}).value || ''; rerender(); if ($('vt-txt')) $('vt-txt').value = O.vtTxt; break;
       case 'vt-save': {
         var t3 = tiendaActual(), p = O.ventasParse; if (!p) return;
@@ -587,6 +636,7 @@
     if (op === 'tienda') { if (App()) App().tienda = el.value; try { localStorage.setItem('hg_tienda', el.value); } catch (e) { /* nada */ } O.lineas = []; rerender(); }
     else if (op === 'fecha') { O.fecha = el.value || hoy(); O.lineas = []; rerender(); }
     else if (op === 'rango') { O[el.id] = el.value; rerender(); }
+    else if (op === 'hi-t') { O.hiT = el.value; rerender(); }
     else if (op === 'ln') { O.lineas[+el.dataset.i][el.dataset.f] = el.value; }
   });
   document.addEventListener('input', function (ev) { var el = ev.target; if (el.dataset && el.dataset.op === 'ln') O.lineas[+el.dataset.i][el.dataset.f] = el.value; });

@@ -31,6 +31,8 @@
 .alba-solo-movil { display: none; }
 @media (max-width: 760px) { .alba-solo-movil { display: inline-flex; } }
 .sv-plantillas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.sv-grupo { grid-column: 1 / -1; margin: 10px 0 0; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.sv-grupo:first-child { margin-top: 0; }
 .sv-top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; margin: 0 0 12px; background: var(--surface, var(--bg)); border-bottom: var(--hair); }
 .sv-prog { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .sv-bloque h2 { display: flex; justify-content: space-between; align-items: baseline; }

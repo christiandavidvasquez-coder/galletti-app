@@ -125,7 +125,20 @@
   function plantillasPara() {
     return Object.keys(S.plantillas).map(function (k) { return S.plantillas[k]; }).filter(function (p) {
       var q = p.quien || []; return !q.length || q.indexOf(A.rol()) >= 0 || A.es('central', 'gerencia');
-    }).sort(function (a, b) { return String(a.id).localeCompare(String(b.id)); });
+    }).sort(function (a, b) { return frecRango(a) - frecRango(b) || String(a.id).localeCompare(String(b.id)); });
+  }
+  /* orden de la rutina: primero lo que se hace más seguido, al final apertura y salida de locales */
+  var FREC_GRUPOS = ['Todos los días', 'Cada semana', 'Cuando ocurre', 'Cada trimestre', 'Apertura de locales', 'Salida de locales', 'Otros'];
+  function frecRango(p) {
+    if (p.orden != null && !isNaN(+p.orden)) return +p.orden;
+    var f = String(p.frecuencia || '').toLowerCase(), id = String(p.id || '');
+    if (/diari/.test(f)) return 0;
+    if (/semana/.test(f)) return /\d+\s*visitas|veces/.test(f) ? 1 : 1.5;
+    if (/cada vez que ocurre|incidente|escalamiento/.test(f + ' ' + String(p.nombre || '').toLowerCase())) return 2;
+    if (/trimestr|anual|mensual/.test(f)) return 3;
+    if (/APE/.test(id) || /antes de abrir|apertura/.test(f)) return 4;
+    if (/DES/.test(id) || /salida|desidentific/.test(f)) return 5;
+    return 6;
   }
   function itemsDe(pl) { var out = []; (pl.bloques || []).forEach(function (b) { (b.items || []).forEach(function (it) { out.push(it); }); }); return out; }
 
@@ -196,8 +209,10 @@
     var pls = plantillasPara();
     if (!pls.length) return '<section class="card">' + vacio('No hay plantillas cargadas. La central las carga en Catálogo, Plantillas, Paquete inicial.') + '</section>';
     var sel = S.plantSel && S.plantillas[S.plantSel] ? S.plantillas[S.plantSel] : pls[0];
+    var grupoAnt = null;
     var h = '<section class="card"><h2>Empezar un registro</h2><div class="sv-plantillas">' + pls.map(function (p) {
-      return '<button class="alba-tipo' + (p.id === sel.id ? ' on' : '') + '" data-sv="plant" data-v="' + esc(p.id) + '"><b>' + esc(p.nombre) + '</b><span>' + esc(p.id) + ' · ' + esc(p.frecuencia || '') + (p.puntua ? ' · puntúa sobre 100' : '') + '</span></button>';
+      var g = FREC_GRUPOS[Math.min(Math.floor(frecRango(p)), 6)] || 'Otros', cab = g !== grupoAnt ? '<div class="sv-grupo">' + esc(g) + '</div>' : ''; grupoAnt = g;
+      return cab + '<button class="alba-tipo' + (p.id === sel.id ? ' on' : '') + '" data-sv="plant" data-v="' + esc(p.id) + '"><b>' + esc(p.nombre) + '</b><span>' + esc(p.id) + ' · ' + esc(p.frecuencia || '') + (p.puntua ? ' · puntúa sobre 100' : '') + '</span></button>';
     }).join('') + '</div><p class="muted small" style="margin-top:10px">' + esc(sel.descripcion || '') + '</p><div class="toolbar">';
     if (sel.alcance !== 'red') {
       var ts = activas().concat(/APE/.test(sel.id) ? todas().filter(function (t) { return t.estado === 'prospecto'; }) : []);
