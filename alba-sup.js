@@ -17,6 +17,7 @@
   function fechaHora(iso) { if (!iso) return '-'; var d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleDateString('es-EC') + ' ' + hhmm(d); }
   function toast(m, e) { if (window.AlbaToast) window.AlbaToast(m, e); }
   function rerender() { if (window.AlbaRender) window.AlbaRender(); }
+  function remoto() { if (window.AlbaRenderRemoto) window.AlbaRenderRemoto(); else rerender(); }
   function nuevoId(p) { return p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function head(t, extra) { return '<div class="page-head"><h1>' + t + '</h1><span class="spacer"></span>' + (extra || '') + '</div>'; }
   function tabla(cab, filas) {
@@ -50,7 +51,7 @@
   function suscribir() {
     if (S.sus || !db()) return; S.sus = true;
     var d = db();
-    function col(nombre, fn) { d.collection(nombre).onSnapshot(function (s) { fn(s.docs); rerender(); }, function (e) { console.warn(nombre, e); }); }
+    function col(nombre, fn) { d.collection(nombre).onSnapshot(function (s) { fn(s.docs); remoto(); }, function (e) { console.warn(nombre, e); }); }
     col('plantillas', function (docs) {
       S.plantillas = {}; docs.forEach(function (x) { S.plantillas[x.id] = x.data(); });
       if (!docs.length && !S.sembradoP && window.ALBA_SEED_SUP && (A.modo === 'demo' || A.es('central'))) { S.sembradoP = true; sembrar(); }
@@ -63,7 +64,7 @@
     col('locales_ev', function (docs) { S.ev = docs.map(function (x) { var v = x.data(); v.id = x.id; return v; }); });
     if (!A.es('tienda')) col('personal', function (docs) { S.personal = {}; docs.forEach(function (x) { S.personal[x.id] = x.data(); }); });
     col('aceptaciones', function (docs) { S.acept = {}; docs.forEach(function (x) { S.acept[x.id] = x.data(); }); revisarLegal(); });
-    d.doc('opcfg/ciclo').onSnapshot(function (s) { S.ciclo = s.exists ? s.data() : null; rerender(); }, function () {});
+    d.doc('opcfg/ciclo').onSnapshot(function (s) { S.ciclo = s.exists ? s.data() : null; remoto(); }, function () {});
     d.doc('legal/textos').onSnapshot(function (s) { S.legal = s.exists ? s.data() : (window.ALBA_SEED_SUP && ALBA_SEED_SUP.legal) || null; S.legalCargado = true; revisarLegal(); }, function () {});
   }
   function sembrar() {
@@ -272,7 +273,7 @@
       var pers = Object.keys(S.personal).filter(function (id) { return S.personal[id].tienda === v.tienda && S.personal[id].activo !== false; });
       h += '<h3>Firma del encargado como enterado</h3><p class="muted small">La firma confirma que se le leyeron los hallazgos. No implica que esté de acuerdo.</p><div class="grid2">' +
         '<div class="fld"><label class="f" for="sv-enc">Encargado o responsable de turno</label><select class="inp" id="sv-enc"><option value="">-</option>' + pers.map(function (id) { return '<option value="' + esc(id) + '">' + esc(S.personal[id].nombre) + '</option>'; }).join('') + '<option value="_otro">Otra persona (escribir nombre)</option><option value="_negado">Se negó a firmar</option></select></div>' +
-        '<div class="fld"><label class="f" for="sv-pin">PIN del encargado (o nombre)</label><input class="inp" id="sv-pin" autocomplete="off"></div></div>';
+        '<div class="fld"><label class="f" for="sv-pin" id="sv-pin-l">PIN del encargado</label><input class="inp" id="sv-pin" type="password" inputmode="numeric" autocomplete="off"></div></div>';
     }
     h += '<div class="fld" style="margin-top:10px"><label class="f" for="sv-acu">Acuerdos y fecha de revisión</label><textarea class="inp" id="sv-acu" rows="2">' + esc(v.acuerdos || '') + '</textarea></div>';
     h += '<div class="toolbar" style="margin-top:12px"><button class="btn primary" data-sv="cerrar"' + (R.pend.length || R.faltaObs.length || R.faltaFoto.length ? ' disabled' : '') + '>Cerrar y sellar</button><button class="btn ghost" data-sv="descartar">Descartar borrador</button></div>' +
@@ -506,7 +507,7 @@
     },
     abrir: function () { mostrarLegal(false); }, licencias: function () { mostrarLegal(false, true); }
   };
-  function responsableDe(tid) { var t = todas().filter(function (x) { return x.id === tid; })[0]; return t && t.tipo === 'licenciatario' ? (t.t.razon_social || 'el licenciatario del local') : '[RAZÓN SOCIAL DEL TITULAR]'; }
+  function responsableDe(tid) { var t = todas().filter(function (x) { return x.id === tid; })[0]; return t && t.tipo === 'licenciatario' ? (t.t.razon_social || 'el licenciatario del local') : 'GALLETTI S.A.'; }
   function pie() {
     var f = document.getElementById('alba-pie');
     if (!f) { f = document.createElement('footer'); f.id = 'alba-pie'; f.className = 'alba-pie no-print'; document.body.appendChild(f); }
@@ -595,8 +596,9 @@
       }
       case 'hist-csv': {
         var rows = [['fecha', 'hora', 'plantilla', 'local', 'quien', 'resultado', 'puntaje', 'fallas', 'criticos', 'sello']];
-        S.visitas.filter(function (x) { return x.estado === 'cerrada'; }).forEach(function (x) { rows.push([x.fecha, x.hora_inicio, x.plantilla, tiendaNom(x.tienda), x.supervisor_nombre, x.resultado, x.puntaje == null ? '' : x.puntaje, (x.fallas || []).join(' '), (x.criticos_fallidos || []).join(' '), x.sello || '']); });
-        Alba.descargar('supervision_' + hoy() + '.csv', '﻿' + rows.map(function (r) { return r.map(function (c) { return String(c == null ? '' : c).replace(/;/g, ','); }).join(';'); }).join('\n')); break;
+        var hf = S.histF || { t: '', p: '' };
+        S.visitas.filter(function (x) { return x.estado === 'cerrada' && (!hf.t || x.tienda === hf.t) && (!hf.p || x.plantilla === hf.p); }).forEach(function (x) { rows.push([x.fecha, x.hora_inicio, x.plantilla, tiendaNom(x.tienda), x.supervisor_nombre, x.resultado, x.puntaje == null ? '' : x.puntaje, (x.fallas || []).join(' '), (x.criticos_fallidos || []).join(' '), x.sello || '']); });
+        Alba.descargar('supervision_' + (hf.t ? tiendaNom(hf.t).replace(/[^A-Za-z0-9]+/g, '_') + '_' : '') + (hf.p ? hf.p + '_' : '') + hoy() + '.csv', '﻿' + rows.map(function (r) { return r.map(function (c) { return String(c == null ? '' : c).replace(/;/g, ','); }).join(';'); }).join('\n')); break;
       }
       case 'bita-cargar': cargarBitacora(); break;
       case 'bita-verif': A.sb.rpc('alba_bitacora_verificar', {}).then(function (r) { if (r.error) return toast(r.error.message, true); S.verif = r.data && r.data[0]; rerender(); }); break;
@@ -633,13 +635,18 @@
       case 'loc-export': exportarLocal(el.dataset.id); break;
       case 'lg-aceptar':
         if (!$('lg-ok').checked || !$('lg-aviso').checked) return toast('Marque las dos casillas para continuar', true);
-        sha256(JSON.stringify([(S.legal || {}).aviso, (S.legal || {}).terminos, (S.legal || {}).leyenda])).then(function (h) { return aceptar(idAcept(), { tipo: 'terminos', aviso_leido: true, huella_texto: h }); }).then(function () { var x = $('alba-legal'); if (x) x.remove(); toast('Gracias. Aceptación registrada.'); }, function (e) { toast(errMsg(e), true); }); break;
+        sha256(JSON.stringify([(S.legal || {}).aviso, (S.legal || {}).terminos, (S.legal || {}).leyenda])).then(function (h) { return aceptar(idAcept(), { tipo: 'terminos', aviso_leido: true, huella_texto: h }); }).then(function () { var x = $('alba-legal'); if (x) x.remove(); toast('Gracias. Aceptación registrada.'); }, function (e) {
+          // si la base no deja registrar (p. ej. cuenta de solo lectura que ya aceptó antes), no se bloquea la entrada: queda anotado en este equipo
+          console.warn('aceptación', e); S.acept[idAcept()] = { email: A.perfil.email, version: legalVer(), local: true };
+          var x = $('alba-legal'); if (x) x.remove(); toast('Aceptación anotada en este equipo.');
+        }); break;
       case 'lg-cerrar': { var y = $('alba-legal'); if (y) y.remove(); break; }
       case 'lg-ver': mostrarLegal(false); break;
       case 'lg-lic': mostrarLegal(false, true); break;
     }
   });
   document.addEventListener('change', function (ev) {
+    if (ev.target && ev.target.id === 'sv-enc') { var pi = $('sv-pin'), pl = $('sv-pin-l'), otro = ev.target.value === '_otro'; if (pi) { pi.type = otro ? 'text' : 'password'; pi.inputMode = otro ? 'text' : 'numeric'; pi.value = ''; } if (pl) pl.textContent = otro ? 'Nombre de la persona que firma' : 'PIN del encargado'; }
     var el = ev.target; if (!el.dataset || !el.dataset.sv) return;
     var op = el.dataset.sv, v = visitaActiva();
     if (op === 'tienda') { S.tiendaSel = el.value; rerender(); }

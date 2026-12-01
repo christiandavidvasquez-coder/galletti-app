@@ -37,8 +37,20 @@
   /* ---------- datos ---------- */
   function suscribir() {
     if (E.sus || !db()) return; E.sus = true;
-    db().collection('personal').onSnapshot(function (s) { E.personal = {}; s.docs.forEach(function (x) { E.personal[x.id] = x.data(); }); rerender(); }, function () {});
+    db().collection('personal').onSnapshot(function (s) { E.personal = {}; s.docs.forEach(function (x) { E.personal[x.id] = x.data(); }); if (window.AlbaRenderRemoto) AlbaRenderRemoto(); else rerender(); }, function () {});
     db().collection('tiendas').onSnapshot(function (s) { E.tiendas = {}; s.docs.forEach(function (x) { E.tiendas[x.id] = x.data(); }); }, function () {});
+  }
+  // lee todos los registros por páginas (la base entrega como máximo 1000 filas por consulta)
+  function todosRegistros() {
+    var PAG = 1000, out = [];
+    function pagina(desde) {
+      return A.sb.from('esc_registros').select('id,creado,tipo,leccion,version,tienda,personal_id,nombre,pct,aciertos,total,aprobado,por_email').order('id', { ascending: false }).range(desde, desde + PAG - 1).then(function (r) {
+        if (r.error) throw r.error;
+        var d = r.data || []; out = out.concat(d);
+        return d.length === PAG && desde < 200000 ? pagina(desde + PAG) : { data: out };
+      });
+    }
+    return pagina(0);
   }
   function cargar(forzar) {
     if (A.modo !== 'red' || !A.sb) return Promise.resolve();
@@ -46,7 +58,7 @@
     if (E.cargado && !forzar) return Promise.resolve();
     E.cargando = Promise.resolve(A.listo).then(function () { return Promise.all([
       A.sb.from('esc_lecciones').select('*').order('orden', { ascending: true }),
-      A.sb.from('esc_registros').select('id,creado,tipo,leccion,version,tienda,personal_id,nombre,pct,aciertos,total,aprobado,por_email').order('id', { ascending: false }).limit(5000),
+      todosRegistros(),
       A.sb.rpc('esc_base')
     ]); }).then(function (r) {
       if (r[0].error) throw r[0].error;
@@ -109,7 +121,7 @@
   function viewPersona() {
     var t = A.tienda(), lista = Object.keys(E.personal).filter(function (id) { return E.personal[id].tienda === t && E.personal[id].activo !== false; });
     var h = head('Escuela Galletti');
-    h += '<section class="card" style="max-width:520px"><p class="muted">Elija su nombre y escriba su PIN. Así la Escuela guarda su avance y sus firmas a su nombre.</p>';
+    h += '<section class="card" style="max-width:520px"><p class="muted">Elige tu nombre y escribe tu PIN. Así la Escuela guarda tu avance y tus firmas a tu nombre.</p>';
     if (!lista.length) return h + '<div class="alert-box warn" style="margin-top:10px">La central aún no cargó el personal de esta tienda.</div></section>';
     h += '<div class="grid2"><div class="fld"><label class="f" for="es-persona">Persona</label><select class="inp" id="es-persona">' + lista.map(function (id) { return '<option value="' + esc(id) + '">' + esc(E.personal[id].nombre) + '</option>'; }).join('') + '</select></div>' +
       '<div class="fld"><label class="f" for="es-pin">PIN</label><input class="inp" id="es-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div></div>' +
@@ -180,7 +192,7 @@
     var PUNTOS = ['Hace la tarea en el orden del estándar', 'Usa la cantidad, el tiempo o la temperatura de la ficha', 'Cumple el paso crítico (OJO)', 'Registra en Alba lo que corresponde', 'Avisa a quien corresponde', 'Mantiene orden y limpieza al terminar', 'Explica con sus palabras por qué se hace así', 'Trato al cliente según el estándar (si aplica)'];
     return '<section class="card" style="margin-bottom:14px;border-left:4px solid var(--accent)"><h2>Verificación práctica · ' + esc(p.nombre || '') + '</h2>' +
       (ls.length ? '<div class="fld"><label class="f" for="es-vl">Lección observada (solo las ya firmadas)</label><select class="inp" id="es-vl">' + ls.map(function (l) { return '<option value="' + esc(l.codigo) + '">' + esc(l.codigo + ' · ' + l.titulo) + '</option>'; }).join('') + '</select></div>' +
-        '<div class="es-puntos">' + PUNTOS.map(function (t, i) { return '<label class="es-punto"><input type="checkbox" id="es-vp' + i + '" checked> ' + esc(t) + '</label>'; }).join('') + '</div>' +
+        '<div class="es-puntos">' + PUNTOS.map(function (t, i) { return '<label class="es-punto"><input type="checkbox" id="es-vp' + i + '"> ' + esc(t) + '</label>'; }).join('') + '</div>' +
         '<div class="fld"><label class="f" for="es-vo">Observación</label><input class="inp" id="es-vo" autocomplete="off"></div>' +
         '<div class="toolbar" style="margin-top:10px"><button class="btn primary" data-es="verif-ok">Cumple: certificar</button><button class="btn danger" data-es="verif-no">No cumple: reasignar</button><button class="btn ghost" data-es="verif-x">Cancelar</button></div>'
         : '<p class="muted">Esta persona todavía no tiene lecciones firmadas en su ruta. Primero ve y firma la lección; después se verifica en la tienda.</p><button class="btn ghost" data-es="verif-x">Cerrar</button>') + '</section>';
@@ -241,6 +253,12 @@
   function actual() { var it = E.items[E.idx]; return it && it.t === 'lec' ? it.l : null; }
   function slide(i) { return E.ov ? E.ov.querySelector('.es-slide[data-i="' + i + '"]') : null; }
   function slideAviso(it, i) {
+    if (it.t === 'intro' && introVista()) {
+      return '<section class="es-slide es-aviso" data-i="' + i + '"><div class="es-aviso-in">' +
+        '<span class="es-aviso-k">Escuela Galletti</span><h2>Seguimos</h2>' +
+        '<button class="btn primary es-comenzar" data-es="comenzar">Continuar</button>' +
+        '<span class="es-aviso-pie">Recuerda: después de cada video hay preguntas, con un solo intento</span></div></section>';
+    }
     if (it.t === 'intro') {
       return '<section class="es-slide es-aviso" data-i="' + i + '"><div class="es-aviso-in">' +
         '<span class="es-aviso-k">Escuela Galletti</span>' +
@@ -284,7 +302,10 @@
     }
   }
   /* El toque en "Comenzar" desbloquea el sonido del reproductor para todo el recorrido. */
+  function claveIntro() { var p = persona(); return 'esc_intro_' + (p ? p.id : (A.perfil ? A.perfil.email : 'demo')); }
+  function introVista() { try { return !!localStorage.getItem(claveIntro()); } catch (e) { return false; } }
   function comenzar() {
+    try { localStorage.setItem(claveIntro(), '1'); } catch (e) { /* sin almacenamiento local */ }
     var v = video(); E.sonido = true; v.muted = false;
     try { var p = v.play(); if (p && p.catch) p.catch(function () { /* sin fuente todavía: basta con el toque */ }); } catch (e) { /* nada */ }
     var d = E.destino > 0 ? E.destino : 1, s = slide(d);
@@ -365,13 +386,17 @@
     if (!pregs.length) return '<p class="muted">Esta lección no tiene preguntas.</p>';
     if (st.firmada && !E.res) return '<div class="alert-box ok">Ya aprobaste y firmaste la versión ' + esc(l.version) + ' de esta lección. Repásala las veces que quieras.</div>';
     if (st.intento && !E.res) return '<div class="alert-box warn">Ya hiciste tu único intento en este quiz: ' + st.intento.aciertos + ' de ' + st.intento.total + '. El resultado quedó registrado. Puedes seguir repasando la lección cuando quieras.</div>';
-    var h = '<section class="es-quiz">';
+    var ro = soloLectura();
+    if (!ro && !E.res && !st.vista && !E.vista[claveVista(l)]) return '<div class="alert-box info">Primero mira la lección hasta el final. Al terminar se habilita el quiz: tienes un solo intento.</div>';
+    var h = '<section class="es-quiz">' + (ro ? '<div class="alert-box info">Cuenta de solo lectura: puede ver las preguntas, pero no responderlas.</div>' : '');
     pregs.forEach(function (q, i) {
       var r = E.res && E.res.detalle ? E.res.detalle[i] : null;
       h += '<fieldset class="es-q' + (r === true ? ' ok' : r === false ? ' bad' : '') + '"><legend>' + (i + 1) + '. ' + esc(q.p) + '</legend>' + (q.o || []).map(function (o, j) {
-        return '<label class="es-op"><input type="radio" name="es-q' + i + '" data-es="resp" data-i="' + i + '" data-j="' + j + '"' + (E.resp[i] === j ? ' checked' : '') + (E.res ? ' disabled' : '') + '> ' + esc(o) + '</label>';
+        var elegida = E.resp[i] === j;
+        return '<label class="es-op' + (E.res && elegida ? ' es-elegida' : '') + '"><input type="radio" name="es-q' + i + '" data-es="resp" data-i="' + i + '" data-j="' + j + '"' + (elegida ? ' checked' : '') + (E.res || ro ? ' disabled' : '') + '> ' + esc(o) + (E.res && elegida ? ' <span class="es-tu">Tu respuesta' + (r === true ? ' · correcta' : r === false ? ' · incorrecta' : '') + '</span>' : '') + '</label>';
       }).join('') + (r === false && q.x ? '<p class="muted small">' + esc(q.x) + '</p>' : '') + '</fieldset>';
     });
+    if (ro) return h + '</section>';
     if (E.res && E.res.aprobado) return h + '<div class="alert-box ok">Correcto: ' + E.res.aciertos + ' de ' + E.res.total + '. Tu resultado quedó guardado y firmado a tu nombre.</div></section>';
     if (E.res) return h + '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Era tu único intento y el resultado quedó registrado. Repasa la lección para reforzar lo que faltó.</div></section>';
     h = '<p class="es-un-intento">Tienes un solo intento. Lee con calma cada pregunta antes de enviar.</p>' + h;
@@ -380,11 +405,15 @@
       '<button class="btn primary" style="margin-top:8px" data-es="firmar"' + (E.firmando ? ' disabled' : '') + '>' + (pideP ? 'Enviar y firmar con mi PIN' : 'Enviar respuestas') + '</button></section>';
     return h;
   }
+  function soloLectura() { return A.modo === 'red' && A.es('oficina'); }
+  function claveVista(l) { return l.codigo + '|' + l.version + '|' + (persona() ? persona().id : ''); }
   function registrarVista(l, pct, origen) {
-    var clave = l.codigo + '|' + l.version + '|' + (persona() ? persona().id : '');
+    var clave = claveVista(l);
     if (E.vista[clave]) return; E.vista[clave] = true;
+    var q = $('es-quiz'); if (q && actual() === l) q.innerHTML = quizHTML(l, estado(l));
+    if (soloLectura()) return;
     rpc('esc_registrar_vista', { p_leccion: l.codigo, p_version: l.version, p_personal: persona() ? persona().id : null, p_pct: pct, p_origen: origen })
-      .then(function () { cargar(true); }, function (e) { E.vista[clave] = false; console.warn('vista', e); });
+      .then(function () { cargar(true); }, function (e) { console.warn('vista', e); });
   }
   function iniciarGuion(l, capa) {
     var box = capa.querySelector('.es-guion'), barra = capa.querySelector('.es-barra i'), pant = (l.pantallas || []).filter(function (p) { return p && (p.texto_en_pantalla || p.texto); });
@@ -399,7 +428,7 @@
     mostrar();
     E.guionT = setInterval(function () {
       i++;
-      if (i >= pant.length) { clearInterval(E.guionT); E.guionT = null; if (barra) barra.style.width = '100%'; registrarVista(l, 100, 'guion'); return; }
+      if (i >= pant.length) { clearInterval(E.guionT); E.guionT = null; if (barra) barra.style.width = '100%'; registrarVista(l, 100, 'guion'); if ((l.preguntas || []).length && actual() === l) abrirHoja('quiz'); return; }
       mostrar();
     }, Math.max(2500, Math.round(1000 * total / pant.length)));
   }
@@ -478,9 +507,9 @@
       '<button class="btn primary" data-es="csv-resumen">Descargar resumen por persona</button><button class="btn" data-es="csv-intentos">Descargar todos los intentos</button></div></section>';
     var res = resumenPersonas();
     if (!res.length) return h + '<div class="card empty"><p class="muted">Todavía no hay quiz respondidos con ese filtro.</p></div>';
-    h += '<section class="card"><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Tienda</th><th>Cargo</th><th class="n">Lecciones aprobadas</th><th class="n">Evaluadas</th><th class="n">Nota al primer intento</th><th class="n">Intentos</th><th>Última</th></tr></thead><tbody>' +
+    h += '<section class="card"><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Tienda</th><th>Cargo</th><th class="n">Lecciones aprobadas</th><th class="n">Evaluadas</th><th class="n">Nota promedio</th><th>Última</th></tr></thead><tbody>' +
       res.map(function (p) {
-        return '<tr><td><b>' + esc(p.nombre) + '</b></td><td>' + esc(tiendaNombre(p.tienda) || '-') + '</td><td>' + esc(CARGO_N[p.cargo] || 'Sin cargo') + '</td><td class="n">' + p.aprobadas + ' / ' + p.ruta + '</td><td class="n">' + p.evaluadas + '</td><td class="n">' + p.primerIntento + '%</td><td class="n">' + p.intentos + '</td><td>' + fechaCorta(p.ult) + '</td></tr>';
+        return '<tr><td><b>' + esc(p.nombre) + '</b></td><td>' + esc(tiendaNombre(p.tienda) || '-') + '</td><td>' + esc(CARGO_N[p.cargo] || 'Sin cargo') + '</td><td class="n">' + p.aprobadas + ' / ' + p.ruta + '</td><td class="n">' + p.evaluadas + '</td><td class="n">' + p.primerIntento + '%</td><td>' + fechaCorta(p.ult) + '</td></tr>';
       }).join('') + '</tbody></table></div></section>';
     return h;
   }
@@ -490,15 +519,15 @@
     a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  function hoy() { return new Date().toISOString().slice(0, 10); }
+  function hoy() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function fechaISO(s) { var d = new Date(s); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function descargarIntentos() {
-    var filas = [['Fecha', 'Tienda', 'Persona', 'Código persona', 'Cargo', 'Lección', 'Título', 'Versión', 'Aciertos', 'Preguntas', 'Nota %', 'Aprobado', 'Intento N°']];
+    var filas = [['Fecha', 'Tienda', 'Persona', 'Código persona', 'Cargo', 'Lección', 'Título', 'Versión', 'Aciertos', 'Preguntas', 'Nota %', 'Aprobado']];
     var cuenta = {};
     intentosFiltrados().slice().reverse().forEach(function (r) {
       var k = quienDe(r) + '|' + r.leccion + '|' + r.version; cuenta[k] = (cuenta[k] || 0) + 1;
       var l = leccionDe(r.leccion);
-      filas.push([fechaISO(r.creado), tiendaNombre(r.tienda), r.nombre || '', r.personal_id || r.por_email || '', CARGO_N[cargoDe(r.personal_id)] || '', r.leccion, l ? l.titulo : '', r.version, r.aciertos, r.total, r.total ? Math.round(100 * r.aciertos / r.total) : '', r.aprobado ? 'Sí' : 'No', cuenta[k]]);
+      filas.push([fechaISO(r.creado), tiendaNombre(r.tienda), r.nombre || '', r.personal_id || r.por_email || '', CARGO_N[cargoDe(r.personal_id)] || '', r.leccion, l ? l.titulo : '', r.version, r.aciertos, r.total, r.total ? Math.round(100 * r.aciertos / r.total) : '', r.aprobado ? 'Sí' : 'No']);
     });
     if (filas.length < 2) return toast('No hay intentos con ese filtro', true);
     csv('escuela_intentos_' + hoy() + '.csv', filas);
@@ -506,17 +535,18 @@
   function descargarResumen() {
     var res = resumenPersonas();
     if (!res.length) return toast('No hay resultados con ese filtro', true);
-    csv('escuela_resumen_' + hoy() + '.csv', [['Persona', 'Código persona', 'Tienda', 'Cargo', 'Lecciones aprobadas', 'Lecciones de su ruta', 'Lecciones evaluadas', 'Aprobadas al primer intento', 'Nota promedio al primer intento %', 'Intentos totales', 'Última actividad']]
-      .concat(res.map(function (p) { return [p.nombre, p.pid || '', tiendaNombre(p.tienda), CARGO_N[p.cargo] || '', p.aprobadas, p.ruta, p.evaluadas, p.alPrimero, p.primerIntento, p.intentos, fechaISO(p.ult)]; })));
+    csv('escuela_resumen_' + hoy() + '.csv', [['Persona', 'Código persona', 'Tienda', 'Cargo', 'Lecciones aprobadas', 'Lecciones de su ruta', 'Lecciones evaluadas', 'Nota promedio %', 'Última actividad']]
+      .concat(res.map(function (p) { return [p.nombre, p.pid || '', tiendaNombre(p.tienda), CARGO_N[p.cargo] || '', p.aprobadas, p.ruta, p.evaluadas, p.primerIntento, fechaISO(p.ult)]; })));
   }
 
   /* ---------- acciones ---------- */
   function firmar() {
     var l = actual(); if (!l) return;
+    if (soloLectura()) return toast('Cuenta de solo lectura: no se registran respuestas', true);
     var n = (l.preguntas || []).length, arr = [];
-    for (var i = 0; i < n; i++) { if (E.resp[i] == null) return toast('Responda todas las preguntas', true); arr.push(E.resp[i]); }
+    for (var i = 0; i < n; i++) { if (E.resp[i] == null) return toast('Responde todas las preguntas', true); arr.push(E.resp[i]); }
     var pin = $('es-qpin') ? $('es-qpin').value.trim() : null;
-    if (A.es('tienda') && !/^\d{6}$/.test(pin || '')) return toast('Escriba su PIN de 6 dígitos', true);
+    if (A.es('tienda') && !/^\d{6}$/.test(pin || '')) return toast('Escribe tu PIN de 6 dígitos', true);
     E.firmando = true;
     rpc('esc_responder', { p_leccion: l.codigo, p_version: l.version, p_personal: persona() ? persona().id : null, p_pin: pin, p_respuestas: arr }).then(function (r) {
       E.res = r; E.firmando = false;
@@ -561,6 +591,7 @@
         if (!ok) return toast('PIN incorrecto', true);
         Alba.fijarOperador({ id: pid, nombre: E.personal[pid].nombre, email: A.perfil.email });
         rerender();
+        if (window.AlbaLegal) AlbaLegal.operador(Alba.operador);
         if (E.pendienteAbrir) { var c = E.pendienteAbrir; E.pendienteAbrir = null; abrir(c); }
       }, function (e) { toast(errMsg(e), true); });
     }
@@ -569,6 +600,7 @@
     else if (op === 'verif-ok' || op === 'verif-no') {
       var cod = $('es-vl').value, l = E.lecciones.filter(function (x) { return x.codigo === cod; })[0];
       var puntos = []; for (var i = 0; i < 8; i++) { var c = $('es-vp' + i); puntos.push(!!(c && c.checked)); }
+      if (op === 'verif-ok' && puntos.some(function (x) { return !x; })) return toast('Para certificar, marque los 8 puntos observados. Si alguno no se cumple, use "No cumple: reasignar".', true);
       rpc('esc_verificar', { p_leccion: cod, p_version: l.version, p_personal: E.verif.p, p_cumple: op === 'verif-ok', p_puntos: { puntos: puntos, obs: $('es-vo').value || '' }, p_visita: null })
         .then(function () { toast(op === 'verif-ok' ? 'Práctica certificada' : 'Registrado: la lección vuelve a su ruta'); E.verif = null; return cargar(true); }, function (e) { toast(errMsg(e), true); });
     }
@@ -583,8 +615,8 @@
     if (el.dataset && el.dataset.es === 'resp') { E.resp[+el.dataset.i] = +el.dataset.j; }
     else if (el.dataset && el.dataset.es === 'rf') { E.rf.tienda = ($('es-rt') || {}).value || ''; E.rf.desde = ($('es-rd') || {}).value || ''; rerender(); }
     else if (el.dataset && el.dataset.es === 'fijar-cargo') {
-      if (!el.value) return;
-      rpc('esc_fijar_cargo', { p_personal: el.dataset.p, p_cargo: el.value }).then(function () { toast('Cargo actualizado'); }, function (e) { toast(errMsg(e), true); rerender(); });
+      var pf = el.dataset.p, cg = el.value;
+      rpc('esc_fijar_cargo', { p_personal: pf, p_cargo: cg }).then(function () { if (E.personal[pf]) { if (cg) E.personal[pf].cargo = cg; else delete E.personal[pf].cargo; } toast(cg ? 'Cargo actualizado' : 'Cargo quitado'); }, function (e) { toast(errMsg(e), true); rerender(); });
     }
     else if (el.id === 'es-paquete' && el.files && el.files[0]) {
       var fr = new FileReader();

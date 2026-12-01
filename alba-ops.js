@@ -14,6 +14,7 @@
   function toast(m, e) { if (window.AlbaToast) window.AlbaToast(m, e); }
   function icon(n) { return window.AlbaIcon ? window.AlbaIcon(n) : ''; }
   function rerender() { if (window.AlbaRender) window.AlbaRender(); }
+  function remoto() { if (window.AlbaRenderRemoto) window.AlbaRenderRemoto(); else rerender(); }
   function ls(k, v) { try { if (v === undefined) return localStorage.getItem('alba_' + k); localStorage.setItem('alba_' + k, v); } catch (e) { return null; } }
 
   var TIPOS = {
@@ -50,7 +51,7 @@
   function suscribir() {
     if (O.sus || !db()) return; O.sus = true;
     var d = db();
-    function col(nombre, fn) { d.collection(nombre).onSnapshot(function (s) { fn(s.docs); rerender(); }, function (e) { console.warn(nombre, e); }); }
+    function col(nombre, fn) { d.collection(nombre).onSnapshot(function (s) { fn(s.docs); remoto(); }, function (e) { console.warn(nombre, e); }); }
     col('kits', function (docs) {
       O.kits = docs.map(function (x) { var k = x.data(); k.id = x.id; return k; });
       if (!docs.length && !O.sembrado && window.ALBA_SEED_KITS && (A.modo === 'demo' || A.es('central'))) {
@@ -65,8 +66,17 @@
     col('pax', function (docs) { O.pax = docs.map(function (x) { var p = x.data(); p.id = x.id; return p; }); });
     col('personal', function (docs) { O.personal = {}; docs.forEach(function (x) { O.personal[x.id] = x.data(); }); });
     if (A.es('central', 'gerencia')) col('perfiles', function (docs) { O.perfiles = {}; docs.forEach(function (x) { O.perfiles[x.id] = x.data(); }); });
-    d.doc('opcfg/main').onSnapshot(function (s) { var c = s.exists ? s.data() : {}; O.cfg = { causas: c.causas || null, tolerancia: c.tolerancia == null ? 0 : c.tolerancia, bodegas: c.bodegas || {} }; rerender(); }, function () {});
+    d.doc('opcfg/main').onSnapshot(function (s) { var c = s.exists ? s.data() : {}; O.cfg = { causas: c.causas || null, tolerancia: c.tolerancia == null ? 0 : c.tolerancia, bodegas: c.bodegas || {} }; remoto(); }, function () {});
   }
+  /* la fecha de Operación sigue al reloj: si la app queda abierta de un día para otro, pasa sola al día nuevo */
+  O.diaRef = hoy();
+  function revisarDia() {
+    var h = hoy(); if (h === O.diaRef) return;
+    O.diaRef = h; O.fecha = h; O.lineas = []; O.ventasParse = null; rerender();
+    toast('Empezó un nuevo día: Operación registra ahora con fecha ' + h);
+  }
+  setInterval(revisarDia, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) revisarDia(); });
   function guardar(fn, ok) {
     if (!db()) { toast('Sin conexión con la base', true); return Promise.resolve(false); }
     return Promise.resolve().then(fn).then(function () { if (ok) toast(ok); return true; }, function (e) {
@@ -245,7 +255,8 @@
     var h = '<section class="card" style="margin-bottom:14px"><h2>Mesas y personas</h2><p class="muted small">Un toque por cada mesa que se sienta: cuántas personas son. Para llevar también se marca.</p>' +
       '<div class="toolbar" style="margin-bottom:12px"><div class="alba-tabs"><button class="btn sm' + (O.canal === 'mesa' ? ' primary' : '') + '" data-op="canal" data-v="mesa">En mesa</button><button class="btn sm' + (O.canal !== 'mesa' ? ' primary' : '') + '" data-op="canal" data-v="llevar">Para llevar</button></div>' +
       '<div class="fld"><label class="f" for="pax-mesa">Mesa (opcional)</label><input class="inp" id="pax-mesa" maxlength="4" autocomplete="off" style="width:90px" title="Solo el código de la mesa (hasta 4 caracteres). No anote nombres de clientes."></div></div>' +
-      '<div class="alba-pax">' + [1, 2, 3, 4, 5, 6, 7, 8].map(function (n) { return '<button class="btn" data-op="pax" data-n="' + n + '" aria-label="' + n + ' personas">' + n + (n === 8 ? '+' : '') + '</button>'; }).join('') + '</div></section>';
+      '<div class="alba-pax">' + [1, 2, 3, 4, 5, 6, 7, 8].map(function (n) { return '<button class="btn" data-op="pax" data-n="' + n + '" aria-label="' + n + ' personas">' + n + (n === 8 ? '+' : '') + '</button>'; }).join('') + '</div>' +
+      (function () { var u = ultimoPax(t); return u ? '<div class="toolbar" style="margin-top:10px"><button class="btn sm ghost" data-op="pax-undo">Deshacer el último toque</button><span class="muted small">Último en este equipo: ' + esc(u.h) + ' · ' + u.p + (u.p === 1 ? ' persona' : ' personas') + ' · ' + (u.c === 'mesa' ? 'en mesa' : 'para llevar') + (u.m ? ' · mesa ' + esc(u.m) : '') + '</span></div>' : ''; })() + '</section>';
     h += kpis([['Mesas atendidas', mesa.length], ['Personas en mesa', pers], ['Personas por mesa', mesa.length ? fmt(pers / mesa.length) : '-'], ['Para llevar', llevar.length]]);
     var fr = {}; r.forEach(function (x) { var k = x.h.slice(0, 2) + ':00'; fr[k] = fr[k] || { m: 0, p: 0, l: 0 }; if (x.c === 'mesa') { fr[k].m++; fr[k].p += x.p; } else fr[k].l++; });
     var max = Math.max.apply(null, [1].concat(Object.keys(fr).map(function (k) { return fr[k].p; })));
@@ -257,17 +268,24 @@
       '<p class="muted small">Las ventas de este día se cargan desde Contífico al día siguiente, cuando todas las tiendas cerraron. Al cargarlas, aquí aparece el cruce con mesas y personas.</p>') + '</section>';
     return h;
   }
+  function idDisp() { return ls('disp') || (function () { var x = Math.random().toString(36).slice(2, 10); ls('disp', x); return x; })(); }
+  function docPax(t) { var id = k2(t, O.fecha) + '_' + idDisp(); return { id: id, d: O.pax.filter(function (p) { return p.id === id; })[0] }; }
+  function ultimoPax(t) { var x = docPax(t).d; return x && x.reg && x.reg.length ? x.reg[x.reg.length - 1] : null; }
   function mapaContifico() { var m = {}; kitsActivos().forEach(function (k) { (k.contifico || []).forEach(function (c) { var u = String(c.codigo).toUpperCase(); (m[u] = m[u] || []).push({ kit: k.codigo, f: +c.factor || 1 }); }); }); return m; }
   function parseVentas(txt) {
-    var mapa = mapaContifico(), kits = {}, sin = [];
+    var mapa = mapaContifico(), kits = {}, sin = [], iCant = -1;
+    var esNum = function (c) { return /^-?\d+([.,]\d+)?$/.test(String(c).replace(/\s/g, '')); }, num = function (c) { return +String(c).replace(/\s/g, '').replace(',', '.'); };
     txt.split(/\r?\n/).forEach(function (raw) {
       var line = raw.trim(); if (!line) return;
       var cols = line.split(/\t|;|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(function (s) { return s.replace(/^"|"$/g, '').trim(); });
-      var cod = null, cant = null;
-      cols.forEach(function (c) { if (!cod && mapa[c.toUpperCase()]) cod = c.toUpperCase(); });
-      if (!cod) { var cand = cols.filter(function (c) { return /^[A-Z0-9]{3,}$/i.test(c) && /[A-Z]/i.test(c) && !/^codigo$/i.test(c); })[0]; if (cand) cod = cand.toUpperCase(); }
-      var nums = cols.map(function (c) { return c.replace(/\s/g, ''); }).filter(function (c) { return /^-?\d+([.,]\d+)?$/.test(c); }).map(function (c) { return +c.replace(',', '.'); });
-      if (nums.length) cant = nums[nums.length - 1];
+      // fila de encabezado: se toma la columna "Cantidad" y se ignoran precio, total, valor, IVA y descuento
+      var ic = -1; cols.forEach(function (c, i) { if (ic < 0 && /^(cant|cantidad|unidades|qty)\b/i.test(c.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) ic = i; });
+      if (ic >= 0 && !cols.some(function (c) { return mapa[c.toUpperCase()]; })) { iCant = ic; return; }
+      var cod = null, iCod = -1, cant = null;
+      cols.forEach(function (c, i) { if (!cod && mapa[c.toUpperCase()]) { cod = c.toUpperCase(); iCod = i; } });
+      if (!cod) { cols.forEach(function (c, i) { if (!cod && /^[A-Z0-9]{3,}$/i.test(c) && /[A-Z]/i.test(c) && !/^codigo$/i.test(c)) { cod = c.toUpperCase(); iCod = i; } }); }
+      if (iCant >= 0 && esNum(cols[iCant] || '')) cant = num(cols[iCant]);
+      else { for (var i = iCod + 1; i < cols.length; i++) { if (cols[i].indexOf('$') < 0 && esNum(cols[i])) { cant = num(cols[i]); break; } } }
       if (!cod || cant == null) return;
       if (mapa[cod]) mapa[cod].forEach(function (x) { kits[x.kit] = (kits[x.kit] || 0) + cant * x.f; }); else sin.push(cod);
     });
@@ -433,10 +451,12 @@
   }
 
   /* ---------- solo lectura (rol oficina: cuenta demo de la Gerencia) ---------- */
-  var RO_OPS = ['sub', 'arch-dl', 'arch-todo', 'arch-uso', 'salir'];
+  var RO_OPS = ['sub', 'arch-dl', 'arch-todo', 'arch-uso', 'salir', 'hi-dl', 'ex-dl', 'ex-copy', 'vt-ayer', 'canal', 'tipo', 'vt-rev'];
   function soloLectura() {
     if (!A.es('oficina')) return;
     var v = document.querySelector('main') || document.body, ruta = (App() && App().route) || '';
+    var rt = document.getElementById('ro-tag'); if (rt) rt.hidden = true;
+    if (RUTAS.some(function (x) { return x[0] === ruta; })) v.querySelectorAll('button[data-op]').forEach(function (b) { if (RO_OPS.indexOf(b.dataset.op) < 0) { b.disabled = true; b.title = 'Cuenta de solo lectura'; } });
     if (ruta === 'catalogo' || (ruta === 'red' && O.sub.red === 'archivo')) {
       v.querySelectorAll('[data-op], button[data-sv]').forEach(function (b) { if (RO_OPS.indexOf(b.dataset.op) < 0) { b.disabled = true; b.title = 'Cuenta de solo lectura'; } });
       v.querySelectorAll('textarea, input:not([type=search]), select').forEach(function (el) { if (!el.closest('.alba-tabs')) { if (el.tagName === 'TEXTAREA' || el.type === 'text' || el.type === 'number' || el.type === 'email') el.readOnly = true; else el.disabled = true; } });
@@ -526,11 +546,19 @@
       }
       case 'canal': O.canal = el.dataset.v; rerender(); break;
       case 'pax': {
-        var t2 = tiendaActual(), dev = ls('disp') || (function () { var x = Math.random().toString(36).slice(2, 10); ls('disp', x); return x; })();
-        var id = k2(t2, O.fecha) + '_' + dev, cur = O.pax.filter(function (p) { return p.id === id; })[0], reg = cur && cur.reg ? cur.reg.slice() : [];
+        var t2 = tiendaActual();
+        var id = k2(t2, O.fecha) + '_' + idDisp(), cur = O.pax.filter(function (p) { return p.id === id; })[0], reg = cur && cur.reg ? cur.reg.slice() : [];
         var mesa = String(($('pax-mesa') || {}).value || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase();
         reg.push({ h: hhmm(), p: +el.dataset.n, c: O.canal, m: mesa, por: A.nombreOperador() });
         guardar(function () { return db().collection('pax').doc(id).set({ tienda: t2, fecha: O.fecha, reg: reg }); }, (+el.dataset.n) + (el.dataset.n === '1' ? ' persona' : ' personas') + (O.canal === 'mesa' ? ' en mesa' : ' para llevar'));
+        break;
+      }
+      case 'pax-undo': {
+        var t3 = tiendaActual(), dp = docPax(t3); if (!dp.d || !dp.d.reg || !dp.d.reg.length) break;
+        var u = dp.d.reg[dp.d.reg.length - 1];
+        if (!confirm('¿Deshacer el último toque (' + u.h + ', ' + u.p + (u.p === 1 ? ' persona' : ' personas') + ')?')) break;
+        var reg2 = dp.d.reg.slice(0, -1);
+        guardar(function () { return db().collection('pax').doc(dp.id).set({ tienda: t3, fecha: O.fecha, reg: reg2 }); }, 'Último toque deshecho');
         break;
       }
       case 'vt-ayer': O.fecha = addDays(hoy(), -1); O.lineas = []; O.ventasParse = null; rerender(); break;
@@ -659,7 +687,7 @@
       var top = document.querySelector('header.top .wrap'); if (!top) return;
       var u = document.getElementById('alba-usuario');
       if (!u) { u = document.createElement('span'); u.id = 'alba-usuario'; u.className = 'alba-usuario'; top.appendChild(u); }
-      var txt = A.modo === 'red' ? esc((A.perfil && (A.perfil.nombre || A.perfil.email)) || '') + ' · ' + esc(A.rol()) + ' <button class="btn sm ghost" data-op="salir" title="Cerrar sesión">' + icon('out') + 'Salir</button>' : '<span class="pill gold">Demo local</span>';
+      var txt = A.modo === 'red' ? '<span class="au-n">' + esc((A.perfil && (A.perfil.nombre || A.perfil.email)) || '') + ' · ' + esc(A.rol()) + '</span> <button class="btn sm ghost" data-op="salir" title="Cerrar sesión" aria-label="Cerrar sesión">' + icon('out') + '<span class="au-s">Salir</span></button>' : '<span class="pill gold">Demo local</span>';
       if (u.innerHTML !== txt) u.innerHTML = txt;
       suscribir();
       if (window.AlbaSup) AlbaSup.despues();
