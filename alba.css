@@ -149,6 +149,7 @@ body.es-abierto { overflow: hidden; }
 .es-regla { border-left: 3px solid var(--accent-line); padding: 6px 12px; font-family: var(--font-head); font-size: 1.1rem; }
 .es-narr summary { cursor: pointer; color: var(--accent-line); }
 .es-quiz h3 { margin: 0 0 8px; }
+.es-un-intento { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--gold, #b8893b); background: rgba(184,137,59,.08); font-size: 14px; }
 .es-q { border: 0; margin: 0 0 12px; padding: 0; }
 .es-q legend { font-weight: 600; margin-bottom: 6px; }
 .es-q.ok legend { color: #8FD3A8; }

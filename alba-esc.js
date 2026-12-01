@@ -2,7 +2,7 @@
    - Biblioteca siempre abierta, ordenada por categoría (Onboarding), cargo y función. Se repasa sin límite.
    - Reproductor tipo red social: feed vertical a pantalla completa; se desliza para pasar de una lección a otra y cada una arranca sola.
    - Los videos no se descargan: llegan en fragmentos HLS desde el servidor de video, con un ticket de 4 horas que emite la base.
-   - Quiz de 1 a 3 preguntas en una hoja sobre el video, calificado en el servidor y firmado con el PIN personal; cada intento queda guardado (esc_registros).
+   - Quiz de 1 a 3 preguntas en una hoja sobre el video, calificado en el servidor y firmado con el PIN personal; un solo intento por persona y versión, validado en el servidor y guardado (esc_registros).
    - Resultados: tabla por persona y descarga para Excel (resumen e intentos), para evaluar personal nuevo y actual.
    - Progreso por tienda y persona, cargo de la ruta y verificación práctica del supervisor. */
 (function () {
@@ -74,19 +74,21 @@
   function mio(r) { var p = persona(); return p ? r.personal_id === p.id : (!r.personal_id && A.perfil && r.por_email === A.perfil.email); }
   function estado(l, filtro) {
     filtro = filtro || mio;
-    var firmada = false, vista = false, firmadaAntes = false, verificada = false;
+    var firmada = false, vista = false, firmadaAntes = false, verificada = false, intento = null;
     E.reg.forEach(function (r) {
       if (r.leccion !== l.codigo || !filtro(r)) return;
       if (r.tipo === 'firma') { if (r.version === l.version) firmada = true; else firmadaAntes = true; }
       if (r.tipo === 'vista' && r.version === l.version) vista = true;
+      if (r.tipo === 'quiz' && r.version === l.version && !intento) intento = r;
       if (r.tipo === 'verificacion' && r.aprobado && r.version === l.version) verificada = true;
     });
-    return { firmada: firmada, vista: vista, cambio: firmadaAntes && !firmada, verificada: verificada };
+    return { firmada: firmada, vista: vista, cambio: firmadaAntes && !firmada, verificada: verificada, intento: intento };
   }
   function pillEstado(l, st) {
-    if (l.estado === 'en_produccion' && !l.video_ruta) { if (st.firmada) return '<span class="pill ok">Firmada</span>'; return '<span class="pill">Guion · video en producción</span>'; }
+    if (l.estado === 'en_produccion' && !l.video_ruta) { if (st.firmada) return '<span class="pill ok">Firmada</span>'; if (st.intento) return '<span class="pill warn">No aprobada · ' + st.intento.aciertos + '/' + st.intento.total + '</span>'; return '<span class="pill">Guion · video en producción</span>'; }
     if (st.verificada) return '<span class="pill navy">Certificada</span>';
     if (st.firmada) return '<span class="pill ok">Firmada v' + esc(l.version) + '</span>';
+    if (st.intento && !st.intento.aprobado) return '<span class="pill warn">No aprobada · ' + st.intento.aciertos + '/' + st.intento.total + '</span>';
     if (st.cambio) return '<span class="pill warn">Cambió: repasar</span>';
     if (st.vista) return '<span class="pill gold">Vista</span>';
     return '<span class="pill">Pendiente</span>';
@@ -362,15 +364,17 @@
     var pregs = l.preguntas || [];
     if (!pregs.length) return '<p class="muted">Esta lección no tiene preguntas.</p>';
     if (st.firmada && !E.res) return '<div class="alert-box ok">Ya aprobaste y firmaste la versión ' + esc(l.version) + ' de esta lección. Repásala las veces que quieras.</div>';
+    if (st.intento && !E.res) return '<div class="alert-box warn">Ya hiciste tu único intento en este quiz: ' + st.intento.aciertos + ' de ' + st.intento.total + '. El resultado quedó registrado. Puedes seguir repasando la lección cuando quieras.</div>';
     var h = '<section class="es-quiz">';
     pregs.forEach(function (q, i) {
       var r = E.res && E.res.detalle ? E.res.detalle[i] : null;
       h += '<fieldset class="es-q' + (r === true ? ' ok' : r === false ? ' bad' : '') + '"><legend>' + (i + 1) + '. ' + esc(q.p) + '</legend>' + (q.o || []).map(function (o, j) {
-        return '<label class="es-op"><input type="radio" name="es-q' + i + '" data-es="resp" data-i="' + i + '" data-j="' + j + '"' + (E.resp[i] === j ? ' checked' : '') + (E.res && E.res.aprobado ? ' disabled' : '') + '> ' + esc(o) + '</label>';
+        return '<label class="es-op"><input type="radio" name="es-q' + i + '" data-es="resp" data-i="' + i + '" data-j="' + j + '"' + (E.resp[i] === j ? ' checked' : '') + (E.res ? ' disabled' : '') + '> ' + esc(o) + '</label>';
       }).join('') + (r === false && q.x ? '<p class="muted small">' + esc(q.x) + '</p>' : '') + '</fieldset>';
     });
     if (E.res && E.res.aprobado) return h + '<div class="alert-box ok">Correcto: ' + E.res.aciertos + ' de ' + E.res.total + '. Tu resultado quedó guardado y firmado a tu nombre.</div></section>';
-    if (E.res) h += '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Tu intento quedó guardado. Mira otra vez la lección y vuelve a intentarlo.</div>';
+    if (E.res) return h + '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Era tu único intento y el resultado quedó registrado. Repasa la lección para reforzar lo que faltó.</div></section>';
+    h = '<p class="es-un-intento">Tienes un solo intento. Lee con calma cada pregunta antes de enviar.</p>' + h;
     var pideP = A.es('tienda');
     h += (pideP ? '<div class="fld" style="max-width:220px"><label class="f" for="es-qpin">Tu PIN para firmar</label><input class="inp" id="es-qpin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>' : '') +
       '<button class="btn primary" style="margin-top:8px" data-es="firmar"' + (E.firmando ? ' disabled' : '') + '>' + (pideP ? 'Enviar y firmar con mi PIN' : 'Enviar respuestas') + '</button></section>';
@@ -518,7 +522,7 @@
       E.res = r; E.firmando = false;
       if (r.aprobado) toast('Lección firmada');
       return cargar(true);
-    }, function (e) { E.firmando = false; toast(errMsg(e), true); }).then(function () {
+    }, function (e) { E.firmando = false; toast(errMsg(e), true); return cargar(true); }).then(function () {
       var q = $('es-quiz'); if (q && actual() === l) q.innerHTML = quizHTML(l, estado(l));
       var s = slide(E.idx), pl = s && s.querySelector('.es-pill-slot'); if (pl && actual() === l) pl.innerHTML = pillEstado(l, estado(l));
     });
