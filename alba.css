@@ -178,3 +178,12 @@ body.es-abierto { overflow: hidden; }
 .es-comenzar { margin-top: 10px; min-width: 180px; min-height: 48px; font-size: 1rem; }
 .es-aviso-sec .es-aviso-in h2 { font-size: 2.1rem; }
 
+/* Escuela · evaluaciones */
+.es-exs { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.es-exs .card { margin: 0; }
+.es-ex-cab { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 6px; }
+.es-ex-cab h2 { margin: 0; }
+.es-ex-final { border: 2px solid var(--gold, #b8893b); }
+.es-examen .es-q.ok legend { color: #2E7D4F; }
+.es-examen .es-q.bad legend { color: #B3261E; }
+.es-examen .es-q { padding: 10px 0; border-bottom: 1px solid rgba(0,0,0,.06); }
