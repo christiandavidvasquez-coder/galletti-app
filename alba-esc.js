@@ -2,7 +2,8 @@
    - Biblioteca siempre abierta, ordenada por categoría (Onboarding), cargo y función. Se repasa sin límite.
    - Reproductor tipo red social: feed vertical a pantalla completa; se desliza para pasar de una lección a otra y cada una arranca sola.
    - Los videos no se descargan: llegan en fragmentos HLS desde el servidor de video, con un ticket de 4 horas que emite la base.
-   - Quiz de 1 a 3 preguntas en una hoja sobre el video, calificado en el servidor y firmado con el PIN personal; un solo intento por persona y versión, validado en el servidor y guardado (esc_registros).
+   - Práctica de 1 a 3 preguntas en una hoja sobre el video, calificada en el servidor y firmada con el PIN personal; se puede repetir. Al aprobarla, la lección queda firmada.
+   - Evaluaciones: una prueba por área (al firmar todas las lecciones del área de su ruta) y un examen final del cargo (al rendir todas las pruebas). Preguntas al azar de un banco del servidor, filtradas por cargo; un solo intento, que la central o la gerencia pueden volver a habilitar.
    - Resultados: tabla por persona y descarga para Excel (resumen e intentos), para evaluar personal nuevo y actual.
    - Progreso por tienda y persona, cargo de la ruta y verificación práctica del supervisor. */
 (function () {
@@ -31,7 +32,8 @@
     lecciones: [], reg: [], personal: {}, tiendas: {}, base: '', sus: false,
     ov: null, obs: null, vid: null, items: [], destino: 0, nsec: 0, sonido: false, lista: [], idx: -1, hls: null, vista: {}, resp: {}, res: null, firmando: false, guionT: null, pendienteAbrir: null,
     rf: { tienda: '', desde: '' },
-    verif: null
+    verif: null,
+    exs: [], ex: null
   };
 
   /* ---------- datos ---------- */
@@ -59,9 +61,11 @@
     E.cargando = Promise.resolve(A.listo).then(function () { return Promise.all([
       A.sb.from('esc_lecciones').select('*').order('orden', { ascending: true }),
       todosRegistros(),
-      A.sb.rpc('esc_base')
+      A.sb.rpc('esc_base'),
+      A.sb.from('esc_examenes').select('codigo,titulo,tipo,funciones,n,umbral,orden,version,activo,descripcion').eq('activo', true).order('orden', { ascending: true })
     ]); }).then(function (r) {
       if (r[0].error) throw r[0].error;
+      E.exs = (r[3] && !r[3].error && r[3].data) || [];
       E.lecciones = r[0].data || [];
       E.reg = (r[1].data || []);
       E.base = (r[2] && r[2].data) || '';
@@ -97,10 +101,10 @@
     return { firmada: firmada, vista: vista, cambio: firmadaAntes && !firmada, verificada: verificada, intento: intento };
   }
   function pillEstado(l, st) {
-    if (l.estado === 'en_produccion' && !l.video_ruta) { if (st.firmada) return '<span class="pill ok">Firmada</span>'; if (st.intento) return '<span class="pill warn">No aprobada · ' + st.intento.aciertos + '/' + st.intento.total + '</span>'; return '<span class="pill">Guion · video en producción</span>'; }
+    if (l.estado === 'en_produccion' && !l.video_ruta) { if (st.firmada) return '<span class="pill ok">Firmada</span>'; if (st.intento) return '<span class="pill warn">Practicar de nuevo · ' + st.intento.aciertos + '/' + st.intento.total + '</span>'; return '<span class="pill">Guion · video en producción</span>'; }
     if (st.verificada) return '<span class="pill navy">Certificada</span>';
     if (st.firmada) return '<span class="pill ok">Firmada v' + esc(l.version) + '</span>';
-    if (st.intento && !st.intento.aprobado) return '<span class="pill warn">No aprobada · ' + st.intento.aciertos + '/' + st.intento.total + '</span>';
+    if (st.intento && !st.intento.aprobado) return '<span class="pill warn">Practicar de nuevo · ' + st.intento.aciertos + '/' + st.intento.total + '</span>';
     if (st.cambio) return '<span class="pill warn">Cambió: repasar</span>';
     if (st.vista) return '<span class="pill gold">Vista</span>';
     return '<span class="pill">Pendiente</span>';
@@ -109,9 +113,10 @@
 
   /* ---------- vistas ---------- */
   function subtabs() {
-    var items = [['biblioteca', 'Biblioteca'], ['progreso', 'Progreso'], ['resultados', 'Resultados'], ['catalogo', 'Catálogo']].filter(function (i) {
+    var items = [['biblioteca', 'Biblioteca'], ['evaluaciones', 'Evaluaciones'], ['progreso', 'Progreso'], ['resultados', 'Resultados'], ['catalogo', 'Catálogo']].filter(function (i) {
       if (i[0] === 'catalogo') return A.es('central', 'gerencia');
       if (i[0] === 'resultados') return puedeResultados();
+      if (i[0] === 'evaluaciones') return E.exs.length > 0;
       return true;
     });
     return '<div class="alba-tabs" role="tablist">' + items.map(function (i) {
@@ -176,11 +181,13 @@
         var cert = r.filter(function (l) { return estado(l, filtro).verificada; }).length;
         var ult = E.reg.filter(filtro)[0];
         var pct = r.length ? Math.round(100 * firm / r.length) : 0;
+        var as = areasDe(cargo), apr = as.filter(function (x) { var q = resExamen(x, filtro); return q && q.aprobado; }).length, fin = examenFinal(), rf = fin ? resExamen(fin, filtro) : null;
+        var evs = !E.exs.length ? '-' : apr + ' / ' + as.length + (rf ? (rf.aprobado ? ' · <span class="pill ok">Final ' + rf.pct + '%</span>' : ' · <span class="pill warn">Final ' + rf.pct + '%</span>') : '');
         var selCargo = puedeCargo ? '<select class="inp es-sel" data-es="fijar-cargo" data-p="' + esc(pid) + '"><option value="">Sin cargo</option>' + CARGOS.map(function (c) { return '<option value="' + c[0] + '"' + (cargo === c[0] ? ' selected' : '') + '>' + c[1] + '</option>'; }).join('') + '</select>' : esc(CARGO_N[cargo] || 'Sin cargo');
-        return '<tr><td><b>' + esc(p.nombre) + '</b></td><td>' + selCargo + '</td><td class="n">' + firm + ' / ' + r.length + '</td><td><div class="alba-bar"><i style="width:' + pct + '%"></i></div></td><td class="n">' + cert + '</td><td>' + (ult ? fechaCorta(ult.creado) : '-') + '</td>' +
+        return '<tr><td><b>' + esc(p.nombre) + '</b></td><td>' + selCargo + '</td><td class="n">' + firm + ' / ' + r.length + '</td><td><div class="alba-bar"><i style="width:' + pct + '%"></i></div></td><td class="n">' + cert + '</td><td>' + evs + '</td><td>' + (ult ? fechaCorta(ult.creado) : '-') + '</td>' +
           (puedeVerif ? '<td><button class="btn sm" data-es="verif" data-p="' + esc(pid) + '">Verificar práctica</button></td>' : '') + '</tr>';
       }).join('');
-      h += '<section class="card" style="margin-bottom:14px"><h2>' + esc(tiendaNombre(t)) + '</h2><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Cargo de su ruta</th><th class="n">Firmadas</th><th>Avance</th><th class="n">Certificadas</th><th>Última actividad</th>' + (puedeVerif ? '<th></th>' : '') + '</tr></thead><tbody>' + filas + '</tbody></table></div></section>';
+      h += '<section class="card" style="margin-bottom:14px"><h2>' + esc(tiendaNombre(t)) + '</h2><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Cargo de su ruta</th><th class="n">Firmadas</th><th>Avance</th><th class="n">Certificadas</th><th>Pruebas aprobadas</th><th>Última actividad</th>' + (puedeVerif ? '<th></th>' : '') + '</tr></thead><tbody>' + filas + '</tbody></table></div></section>';
     });
     if (E.verif) h = formVerif() + h;
     return h;
@@ -223,6 +230,7 @@
     if (E.error) h += '<div class="alert-box bad" style="margin-bottom:12px">No se pudo leer la Escuela: ' + esc(E.error) + '</div>';
     if (!E.cargado) return h + '<div class="card empty"><p class="muted">Cargando lecciones...</p></div>';
     if (E.sub === 'progreso') return h + viewProgreso();
+    if (E.sub === 'evaluaciones' && E.exs.length) return h + viewEvaluaciones();
     if (E.sub === 'resultados' && puedeResultados()) return h + viewResultados();
     if (E.sub === 'catalogo' && A.es('central', 'gerencia')) return h + viewCatalogo();
     return h + viewBiblioteca();
@@ -257,13 +265,13 @@
       return '<section class="es-slide es-aviso" data-i="' + i + '"><div class="es-aviso-in">' +
         '<span class="es-aviso-k">Escuela Galletti</span><h2>Seguimos</h2>' +
         '<button class="btn primary es-comenzar" data-es="comenzar">Continuar</button>' +
-        '<span class="es-aviso-pie">Recuerda: después de cada video hay preguntas, con un solo intento</span></div></section>';
+        '<span class="es-aviso-pie">Recuerda: después de cada video hay preguntas de práctica</span></div></section>';
     }
     if (it.t === 'intro') {
       return '<section class="es-slide es-aviso" data-i="' + i + '"><div class="es-aviso-in">' +
         '<span class="es-aviso-k">Escuela Galletti</span>' +
         '<h2>Antes de empezar</h2>' +
-        '<p>Después de cada video responderás unas preguntas cortas sobre lo que viste. Tus respuestas quedan registradas a tu nombre y forman parte de tu evaluación.</p>' +
+        '<p>Después de cada video responderás unas preguntas cortas sobre lo que viste. Son de práctica: puedes repetirlas hasta aprobar. Al terminar cada área rendirás una prueba, y al final el examen de tu cargo, con un solo intento.</p>' +
         '<p>Mira con atención: lo que aprendas aquí es la base de tu buen desempeño en Café Galletti.</p>' +
         '<button class="btn primary es-comenzar" data-es="comenzar">Comenzar</button>' +
         '<span class="es-aviso-pie">Desliza hacia arriba para pasar de una lección a la siguiente</span></div></section>';
@@ -385,9 +393,8 @@
     var pregs = l.preguntas || [];
     if (!pregs.length) return '<p class="muted">Esta lección no tiene preguntas.</p>';
     if (st.firmada && !E.res) return '<div class="alert-box ok">Ya aprobaste y firmaste la versión ' + esc(l.version) + ' de esta lección. Repásala las veces que quieras.</div>';
-    if (st.intento && !E.res) return '<div class="alert-box warn">Ya hiciste tu único intento en este quiz: ' + st.intento.aciertos + ' de ' + st.intento.total + '. El resultado quedó registrado. Puedes seguir repasando la lección cuando quieras.</div>';
     var ro = soloLectura();
-    if (!ro && !E.res && !st.vista && !E.vista[claveVista(l)]) return '<div class="alert-box info">Primero mira la lección hasta el final. Al terminar se habilita el quiz: tienes un solo intento.</div>';
+    if (!ro && !E.res && !st.vista && !E.vista[claveVista(l)]) return '<div class="alert-box info">Primero mira la lección hasta el final. Al terminar se habilitan las preguntas de práctica.</div>';
     var h = '<section class="es-quiz">' + (ro ? '<div class="alert-box info">Cuenta de solo lectura: puede ver las preguntas, pero no responderlas.</div>' : '');
     pregs.forEach(function (q, i) {
       var r = E.res && E.res.detalle ? E.res.detalle[i] : null;
@@ -398,8 +405,8 @@
     });
     if (ro) return h + '</section>';
     if (E.res && E.res.aprobado) return h + '<div class="alert-box ok">Correcto: ' + E.res.aciertos + ' de ' + E.res.total + '. Tu resultado quedó guardado y firmado a tu nombre.</div></section>';
-    if (E.res) return h + '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Era tu único intento y el resultado quedó registrado. Repasa la lección para reforzar lo que faltó.</div></section>';
-    h = '<p class="es-un-intento">Tienes un solo intento. Lee con calma cada pregunta antes de enviar.</p>' + h;
+    if (E.res) return h + '<div class="alert-box warn">Tienes ' + E.res.aciertos + ' de ' + E.res.total + '. Repasa la lección y vuelve a intentarlo: la lección se firma cuando aciertas todas.</div><button class="btn" data-es="reintentar">Intentar de nuevo</button></section>';
+    h = '<p class="es-un-intento">Preguntas de práctica: puedes repetirlas. Lo que cuenta para tu evaluación es la prueba de cada área.</p>' + h;
     var pideP = A.es('tienda');
     h += (pideP ? '<div class="fld" style="max-width:220px"><label class="f" for="es-qpin">Tu PIN para firmar</label><input class="inp" id="es-qpin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>' : '') +
       '<button class="btn primary" style="margin-top:8px" data-es="firmar"' + (E.firmando ? ' disabled' : '') + '>' + (pideP ? 'Enviar y firmar con mi PIN' : 'Enviar respuestas') + '</button></section>';
@@ -499,15 +506,16 @@
   }
   function viewResultados() {
     var tids = {}; E.reg.forEach(function (r) { if (r.tienda) tids[r.tienda] = true; });
-    var h = '<section class="card" style="margin-bottom:14px"><h2>Resultados de los quiz</h2>' +
-      '<p class="muted small">Cada vez que alguien responde un quiz queda guardado a su nombre: aciertos, si aprobó y la fecha. Sirve como evaluación de ingreso para personal nuevo y como evaluación del personal actual. Descargue el archivo para tabularlo en Excel.</p>' +
+    var h = '<section class="card" style="margin-bottom:14px"><h2>Resultados de la Escuela</h2>' +
+      '<p class="muted small">Las pruebas por área y el examen final son la evaluación formal: un intento por persona, con nota. Las prácticas de cada video también quedan guardadas. Descargue los archivos para tabularlos en Excel.</p>' +
       '<div class="toolbar" style="flex-wrap:wrap;gap:10px;align-items:flex-end">' +
       '<div class="fld"><label class="f" for="es-rt">Tienda</label><select class="inp" id="es-rt" data-es="rf"><option value="">Todas</option>' + Object.keys(tids).sort().map(function (t) { return '<option value="' + esc(t) + '"' + (E.rf.tienda === t ? ' selected' : '') + '>' + esc(tiendaNombre(t)) + '</option>'; }).join('') + '</select></div>' +
       '<div class="fld"><label class="f" for="es-rd">Desde</label><input class="inp" type="date" id="es-rd" data-es="rf" value="' + esc(E.rf.desde) + '"></div>' +
-      '<button class="btn primary" data-es="csv-resumen">Descargar resumen por persona</button><button class="btn" data-es="csv-intentos">Descargar todos los intentos</button></div></section>';
+      '<button class="btn primary" data-es="csv-examenes">Descargar evaluaciones</button><button class="btn" data-es="csv-resumen">Descargar resumen de prácticas</button><button class="btn" data-es="csv-intentos">Descargar todas las prácticas</button></div></section>';
+    h += viewResultadosExamenes();
     var res = resumenPersonas();
-    if (!res.length) return h + '<div class="card empty"><p class="muted">Todavía no hay quiz respondidos con ese filtro.</p></div>';
-    h += '<section class="card"><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Tienda</th><th>Cargo</th><th class="n">Lecciones aprobadas</th><th class="n">Evaluadas</th><th class="n">Nota promedio</th><th>Última</th></tr></thead><tbody>' +
+    if (!res.length) return h + '<div class="card empty"><p class="muted">Todavía no hay prácticas respondidas con ese filtro.</p></div>';
+    h += '<section class="card"><div class="tblwrap"><table class="t"><thead><tr><th>Persona</th><th>Tienda</th><th>Cargo</th><th class="n">Lecciones firmadas</th><th class="n">Practicadas</th><th class="n">Nota práctica</th><th>Última</th></tr></thead><tbody>' +
       res.map(function (p) {
         return '<tr><td><b>' + esc(p.nombre) + '</b></td><td>' + esc(tiendaNombre(p.tienda) || '-') + '</td><td>' + esc(CARGO_N[p.cargo] || 'Sin cargo') + '</td><td class="n">' + p.aprobadas + ' / ' + p.ruta + '</td><td class="n">' + p.evaluadas + '</td><td class="n">' + p.primerIntento + '%</td><td>' + fechaCorta(p.ult) + '</td></tr>';
       }).join('') + '</tbody></table></div></section>';
@@ -537,6 +545,122 @@
     if (!res.length) return toast('No hay resultados con ese filtro', true);
     csv('escuela_resumen_' + hoy() + '.csv', [['Persona', 'Código persona', 'Tienda', 'Cargo', 'Lecciones aprobadas', 'Lecciones de su ruta', 'Lecciones evaluadas', 'Nota promedio %', 'Última actividad']]
       .concat(res.map(function (p) { return [p.nombre, p.pid || '', tiendaNombre(p.tienda), CARGO_N[p.cargo] || '', p.aprobadas, p.ruta, p.evaluadas, p.primerIntento, fechaISO(p.ult)]; })));
+  }
+
+  /* ---------- evaluaciones: prueba por área y examen final del cargo (banco y calificación en el servidor) ---------- */
+  function exDe(c) { return E.exs.filter(function (x) { return x.codigo === c; })[0] || null; }
+  function examenFinal() { return E.exs.filter(function (x) { return x.tipo === 'final'; })[0] || null; }
+  function leccionesDeArea(ex, cargo) { var fs = ex.funciones || []; return ruta(cargo).filter(function (l) { return fs.indexOf(l.funcion) >= 0; }); }
+  function areasDe(cargo) { return E.exs.filter(function (x) { return x.tipo === 'area' && leccionesDeArea(x, cargo).length > 0; }); }
+  function resExamen(ex, filtro) {
+    filtro = filtro || mio; var r = null;
+    E.reg.forEach(function (x) { if (!r && x.tipo === 'examen' && x.leccion === ex.codigo && x.version === ex.version && filtro(x)) r = x; });
+    return r;
+  }
+  function estadoExamen(ex, cargo, filtro) {
+    if (ex.tipo === 'final') {
+      var as = areasDe(cargo), hechas = as.filter(function (a) { return resExamen(a, filtro); }).length;
+      return { res: resExamen(ex, filtro), listo: as.length > 0 && hechas === as.length, hechas: hechas, total: as.length };
+    }
+    var ls = leccionesDeArea(ex, cargo), f = ls.filter(function (l) { return estado(l, filtro).firmada; }).length;
+    return { res: resExamen(ex, filtro), listo: ls.length > 0 && f === ls.length, hechas: f, total: ls.length };
+  }
+  function pillExamen(st, ex) {
+    if (st.res) return st.res.aprobado ? '<span class="pill ok">Aprobada · ' + st.res.pct + '%</span>' : '<span class="pill warn">No aprobada · ' + st.res.pct + '%</span>';
+    if (st.listo) return '<span class="pill gold">Disponible</span>';
+    return '<span class="pill">Bloqueada · ' + st.hechas + ' de ' + st.total + (ex.tipo === 'final' ? ' pruebas rendidas' : ' lecciones firmadas') + '</span>';
+  }
+  function viewEvaluaciones() {
+    if (E.ex) return viewExamen();
+    var cargo = cargoActivo(), as = areasDe(cargo), fin = examenFinal();
+    var h = '<section class="card" style="margin-bottom:14px"><h2>Evaluaciones' + (cargo ? ' · ' + esc(CARGO_N[cargo] || cargo) : '') + '</h2>' +
+      '<p class="muted small">Cuando firmas todas las lecciones de un área de tu ruta, se habilita su prueba. Cuando rindes todas las pruebas, se habilita el examen final de tu cargo, que certifica tu formación. Las preguntas salen al azar, cada una tiene un solo intento y se aprueba con ' + (fin ? fin.umbral : 80) + '%.</p>' +
+      (!cargo ? '<div class="alert-box warn" style="margin-top:8px">' + (persona() ? 'Tu ficha todavía no tiene cargo. Pide a tu encargado o a la central que lo asigne, para que tus pruebas sean las de tu puesto.' : 'Sin un cargo elegido se muestran todas las áreas. Elija un cargo en la Biblioteca para ver una ruta.') + '</div>' : '') + '</section>';
+    h += '<div class="es-exs">' + as.map(function (x) { return tarjetaExamen(x, cargo); }).join('') + (fin ? tarjetaExamen(fin, cargo) : '') + '</div>';
+    return h;
+  }
+  function tarjetaExamen(x, cargo) {
+    var st = estadoExamen(x, cargo), ro = soloLectura();
+    var btn = st.res || !st.listo ? '' : ro ? '<p class="muted small">Cuenta de solo lectura: no rinde evaluaciones.</p>' : '<button class="btn primary sm" data-es="ex-abrir" data-c="' + esc(x.codigo) + '">' + (x.tipo === 'final' ? 'Rendir el examen final' : 'Rendir la prueba') + '</button>';
+    return '<section class="card es-ex' + (x.tipo === 'final' ? ' es-ex-final' : '') + '"><div class="es-ex-cab"><b>' + esc(x.titulo) + '</b>' + pillExamen(st, x) + '</div>' +
+      '<p class="muted small">' + esc(x.descripcion || '') + ' · ' + x.n + ' preguntas</p>' + btn + '</section>';
+  }
+  function viewExamen() {
+    var x = E.ex, d = x.data;
+    var h = '<section class="card es-examen"><div class="es-ex-cab"><h2>' + esc(d.titulo) + '</h2><button class="btn sm ghost" data-es="ex-salir">' + (x.res ? 'Volver' : 'Salir sin enviar') + '</button></div>';
+    if (!x.res) h += '<p class="es-un-intento">Tienes un solo intento y se aprueba con ' + d.umbral + '%. Si sales sin enviar, al volver encontrarás las mismas preguntas. Lee con calma antes de responder.</p>';
+    (d.preguntas || []).forEach(function (q, i) {
+      var r = x.res && x.res.detalle ? x.res.detalle[i] : null;
+      h += '<fieldset class="es-q' + (r === true ? ' ok' : r === false ? ' bad' : '') + '"><legend>' + (i + 1) + '. ' + esc(q.p) + '</legend>' + (q.o || []).map(function (o, j) {
+        var el = x.resp[i] === j;
+        return '<label class="es-op' + (x.res && el ? ' es-elegida' : '') + '"><input type="radio" name="ex-q' + i + '" data-es="ex-resp" data-i="' + i + '" data-j="' + j + '"' + (el ? ' checked' : '') + (x.res ? ' disabled' : '') + '> ' + esc(o) + (x.res && el ? ' <span class="es-tu">Tu respuesta' + (r === true ? ' · correcta' : ' · incorrecta') + '</span>' : '') + '</label>';
+      }).join('') + (r === false && x.res.explicacion && x.res.explicacion[i] ? '<p class="muted small">' + esc(x.res.explicacion[i]) + '</p>' : '') + '</fieldset>';
+    });
+    if (x.res) {
+      h += '<div class="alert-box ' + (x.res.aprobado ? 'ok' : 'warn') + '">' + x.res.aciertos + ' de ' + x.res.total + ' (' + x.res.pct + '%). ' +
+        (x.res.aprobado ? 'Aprobaste. El resultado quedó firmado a tu nombre.' : 'No alcanzaste el ' + x.res.umbral + '%. El resultado quedó registrado. Repasa las lecciones del área; tu encargado coordinará con la central un nuevo intento.') + '</div>';
+    } else {
+      var pideP = A.es('tienda');
+      h += (pideP ? '<div class="fld" style="max-width:220px"><label class="f" for="ex-pin">Tu PIN para firmar</label><input class="inp" id="ex-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>' : '') +
+        '<button class="btn primary" style="margin-top:8px" data-es="ex-enviar"' + (x.enviando ? ' disabled' : '') + '>' + (pideP ? 'Enviar y firmar con mi PIN' : 'Enviar respuestas') + '</button>';
+    }
+    return h + '</section>';
+  }
+  function examenIniciar(c) {
+    if (soloLectura()) return toast('Cuenta de solo lectura: no rinde evaluaciones', true);
+    rpc('esc_examen_iniciar', { p_examen: c, p_personal: persona() ? persona().id : null }).then(function (d) {
+      E.ex = { codigo: c, data: d, resp: {}, res: null, enviando: false }; rerender(); window.scrollTo(0, 0);
+    }, function (e) { toast(errMsg(e), true); });
+  }
+  function examenEnviar() {
+    var x = E.ex; if (!x || x.res || x.enviando) return;
+    var n = (x.data.preguntas || []).length, arr = [];
+    for (var i = 0; i < n; i++) { if (x.resp[i] == null) return toast('Falta responder la pregunta ' + (i + 1), true); arr.push(x.resp[i]); }
+    var pin = $('ex-pin') ? $('ex-pin').value.trim() : null;
+    if (A.es('tienda') && !/^\d{6}$/.test(pin || '')) return toast('Escribe tu PIN de 6 dígitos', true);
+    x.enviando = true;
+    rpc('esc_examen_responder', { p_intento: x.data.intento, p_personal: persona() ? persona().id : null, p_pin: pin, p_respuestas: arr }).then(function (r) {
+      x.res = r; x.enviando = false; toast(r.aprobado ? 'Evaluación aprobada' : 'Evaluación registrada'); window.scrollTo(0, 0); return cargar(true);
+    }, function (e) { x.enviando = false; toast(errMsg(e), true); });
+  }
+  function examenHabilitar(c, pid) {
+    var m = $('ex-motivo'), motivo = m ? m.value.trim() : '';
+    if (!motivo) { toast('Escriba el motivo antes de habilitar un nuevo intento', true); if (m) m.focus(); return; }
+    rpc('esc_examen_habilitar', { p_examen: c, p_personal: pid, p_motivo: motivo }).then(function () { toast('Nuevo intento habilitado'); return cargar(true); }, function (e) { toast(errMsg(e), true); });
+  }
+  function examenesFiltrados() {
+    var f = E.rf, desde = f.desde ? new Date(f.desde + 'T00:00:00').getTime() : 0;
+    return E.reg.filter(function (r) {
+      if (r.tipo !== 'examen') return false;
+      if (f.tienda && r.tienda !== f.tienda) return false;
+      if (desde && new Date(r.creado).getTime() < desde) return false;
+      return true;
+    });
+  }
+  function anulado(r) { return String(r.version || '').indexOf('-anulado-') >= 0; }
+  function viewResultadosExamenes() {
+    if (!E.exs.length) return '';
+    var rs = examenesFiltrados(), puede = A.es('central', 'gerencia');
+    var h = '<section class="card" style="margin-bottom:14px"><h2>Evaluaciones</h2>';
+    if (!rs.length) return h + '<p class="muted">Todavía no hay pruebas rendidas con ese filtro.</p></section>';
+    if (puede) h += '<div class="fld" style="max-width:420px"><label class="f" for="ex-motivo">Motivo para habilitar un nuevo intento</label><input class="inp" id="ex-motivo" placeholder="ej. refuerzo hecho con su encargado"></div>';
+    h += '<div class="tblwrap"><table class="t"><thead><tr><th>Fecha</th><th>Persona</th><th>Tienda</th><th>Cargo</th><th>Evaluación</th><th class="n">Nota</th><th>Resultado</th>' + (puede ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      rs.map(function (r) {
+        var x = exDe(r.leccion), an = anulado(r);
+        return '<tr' + (an ? ' class="muted"' : '') + '><td>' + fechaCorta(r.creado) + '</td><td><b>' + esc(r.nombre || r.por_email || '-') + '</b></td><td>' + esc(tiendaNombre(r.tienda) || '-') + '</td><td>' + esc(CARGO_N[cargoDe(r.personal_id)] || 'Sin cargo') + '</td><td>' + esc(x ? x.titulo : r.leccion) + '</td><td class="n">' + (r.pct != null ? r.pct + '%' : '-') + '</td><td>' +
+          (an ? '<span class="pill">Anulada</span>' : r.aprobado ? '<span class="pill ok">Aprobada</span>' : '<span class="pill warn">No aprobada</span>') + '</td>' +
+          (puede ? '<td>' + (!an && r.personal_id ? '<button class="btn sm" data-es="ex-habilitar" data-c="' + esc(r.leccion) + '" data-p="' + esc(r.personal_id) + '">Habilitar nuevo intento</button>' : '') + '</td>' : '') + '</tr>';
+      }).join('') + '</tbody></table></div></section>';
+    return h;
+  }
+  function descargarExamenes() {
+    var filas = [['Fecha', 'Tienda', 'Persona', 'Código persona', 'Cargo', 'Evaluación', 'Tipo', 'Aciertos', 'Preguntas', 'Nota %', 'Aprobado', 'Estado']];
+    examenesFiltrados().slice().reverse().forEach(function (r) {
+      var x = exDe(r.leccion);
+      filas.push([fechaISO(r.creado), tiendaNombre(r.tienda), r.nombre || '', r.personal_id || r.por_email || '', CARGO_N[cargoDe(r.personal_id)] || '', x ? x.titulo : r.leccion, x ? (x.tipo === 'final' ? 'Examen final' : 'Prueba de área') : '', r.aciertos, r.total, r.pct, r.aprobado ? 'Sí' : 'No', anulado(r) ? 'Anulada' : 'Vigente']);
+    });
+    if (filas.length < 2) return toast('No hay evaluaciones con ese filtro', true);
+    csv('escuela_evaluaciones_' + hoy() + '.csv', filas);
   }
 
   /* ---------- acciones ---------- */
@@ -583,6 +707,12 @@
     else if (op === 'csv-intentos') descargarIntentos();
     else if (op === 'csv-resumen') descargarResumen();
     else if (op === 'firmar') firmar();
+    else if (op === 'reintentar') { E.res = null; E.resp = {}; var lq = actual(), qq = $('es-quiz'); if (qq && lq) qq.innerHTML = quizHTML(lq, estado(lq)); }
+    else if (op === 'ex-abrir') examenIniciar(el.dataset.c);
+    else if (op === 'ex-enviar') examenEnviar();
+    else if (op === 'ex-salir') { E.ex = null; rerender(); window.scrollTo(0, 0); }
+    else if (op === 'ex-habilitar') examenHabilitar(el.dataset.c, el.dataset.p);
+    else if (op === 'csv-examenes') descargarExamenes();
     else if (op === 'cambiar') { A.soltarOperador(); rerender(); }
     else if (op === 'persona') {
       var pid = $('es-persona').value, pin = $('es-pin').value.trim();
@@ -613,6 +743,7 @@
   document.addEventListener('change', function (ev) {
     var el = ev.target;
     if (el.dataset && el.dataset.es === 'resp') { E.resp[+el.dataset.i] = +el.dataset.j; }
+    else if (el.dataset && el.dataset.es === 'ex-resp' && E.ex) { E.ex.resp[+el.dataset.i] = +el.dataset.j; }
     else if (el.dataset && el.dataset.es === 'rf') { E.rf.tienda = ($('es-rt') || {}).value || ''; E.rf.desde = ($('es-rd') || {}).value || ''; rerender(); }
     else if (el.dataset && el.dataset.es === 'fijar-cargo') {
       var pf = el.dataset.p, cg = el.value;

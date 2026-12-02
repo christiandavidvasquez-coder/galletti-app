@@ -7,6 +7,8 @@
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   var NF = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 2 });
+  var PE_CARGOS = [['ASL', 'Asistente de línea'], ['BAR', 'Barista'], ['ANF', 'Anfitrión'], ['RT', 'Responsable de turno'], ['ENC', 'Encargado de tienda']];
+  var PE_CARGO_N = {}; PE_CARGOS.forEach(function (c) { PE_CARGO_N[c[0]] = c[1]; });
   function fmt(n) { return n == null || isNaN(n) ? '-' : NF.format(Math.round(n * 100) / 100); }
   function hoy() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function addDays(s, n) { var d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
@@ -482,8 +484,9 @@
       var ids = Object.keys(O.personal).sort(function (a, b) { return String(O.personal[a].tienda + O.personal[a].nombre).localeCompare(String(O.personal[b].tienda + O.personal[b].nombre)); });
       return h + '<section class="card" style="margin-bottom:14px"><h2>Agregar persona</h2><p class="muted small">El PIN de 6 dígitos identifica a quien registra dentro de la cuenta de la tienda y funciona como su firma electrónica. Se guarda cifrado en el servidor y nadie puede leerlo; si alguien lo olvida, se le asigna uno nuevo. No use repeticiones (111111) ni secuencias (123456).</p><div class="grid2">' +
         '<div class="fld"><label class="f" for="pe-nom">Nombre</label><input class="inp" id="pe-nom"></div><div class="fld"><label class="f" for="pe-tienda">Tienda</label><select class="inp" id="pe-tienda">' + tiendas().map(function (t) { return '<option value="' + t.id + '">' + esc(t.codigo + ' ' + t.nombre) + '</option>'; }).join('') + '</select></div>' +
-        '<div class="fld"><label class="f" for="pe-pin">PIN (6 dígitos)</label><input class="inp" id="pe-pin" inputmode="numeric" maxlength="6" autocomplete="off"></div></div><button class="btn primary" style="margin-top:12px" data-op="pe-add">Agregar</button></section>' +
-        '<section class="card"><h2>Personal registrado</h2>' + (ids.length ? tabla(['Nombre', 'Tienda', 'Estado', ''], ids.map(function (id) { var p = O.personal[id]; return [esc(p.nombre), esc(tiendaNom(p.tienda)), p.activo === false ? '<span class="pill">Inactivo</span>' : '<span class="pill ok">Activo</span>', '<button class="btn sm" data-op="pe-pin" data-id="' + id + '">Nuevo PIN</button> <button class="btn sm ghost" data-op="pe-act" data-id="' + id + '">' + (p.activo === false ? 'Activar' : 'Desactivar') + '</button>']; })) : vacio('Sin personal registrado.')) + '</section>';
+        '<div class="fld"><label class="f" for="pe-cargo">Cargo</label><select class="inp" id="pe-cargo"><option value="">Elija el cargo</option>' + PE_CARGOS.map(function (c) { return '<option value="' + c[0] + '">' + c[1] + '</option>'; }).join('') + '</select></div>' +
+        '<div class="fld"><label class="f" for="pe-pin">PIN (6 dígitos)</label><input class="inp" id="pe-pin" inputmode="numeric" maxlength="6" autocomplete="off"></div></div><p class="muted small" style="margin-top:6px">El cargo define su ruta en la Escuela: las lecciones y las pruebas que le corresponden.</p><button class="btn primary" style="margin-top:12px" data-op="pe-add">Agregar</button></section>' +
+        '<section class="card"><h2>Personal registrado</h2>' + (ids.length ? tabla(['Nombre', 'Tienda', 'Cargo', 'Estado', ''], ids.map(function (id) { var p = O.personal[id]; return [esc(p.nombre), esc(tiendaNom(p.tienda)), p.cargo ? esc(PE_CARGO_N[p.cargo] || p.cargo) : '<span class="pill warn">Sin cargo</span>', p.activo === false ? '<span class="pill">Inactivo</span>' : '<span class="pill ok">Activo</span>', '<button class="btn sm" data-op="pe-pin" data-id="' + id + '">Nuevo PIN</button> <button class="btn sm ghost" data-op="pe-act" data-id="' + id + '">' + (p.activo === false ? 'Activar' : 'Desactivar') + '</button>']; })) : vacio('Sin personal registrado.')) + '</section>';
     }
     if (s === 'cuentas') {
       var em = Object.keys(O.perfiles).sort();
@@ -617,16 +620,17 @@
         break;
       }
       case 'pe-add': {
-        var nom = $('pe-nom').value.trim(), ti = $('pe-tienda').value, pin = $('pe-pin').value.trim();
+        var nom = $('pe-nom').value.trim(), ti = $('pe-tienda').value, pin = $('pe-pin').value.trim(), cg = $('pe-cargo').value;
         if (!nom || !pinValido(pin)) return toast('Escriba el nombre y un PIN de 6 dígitos sin repeticiones ni secuencias', true);
+        if (!cg) return toast('Elija el cargo: define su ruta en la Escuela', true);
         var pid = nuevoId('p');
         if (A.modo === 'red') {
-          guardar(function () { return db().collection('personal').doc(pid).set({ nombre: nom, tienda: ti, activo: true, alta: hoy() }); }).then(function (ok) {
+          guardar(function () { return db().collection('personal').doc(pid).set({ nombre: nom, tienda: ti, cargo: cg, activo: true, alta: hoy() }); }).then(function (ok) {
             if (!ok) return; A.sb.rpc('alba_pin_fijar', { p_personal: pid, p_pin: pin }).then(function (r) { toast(r.error ? 'Persona agregada, pero el PIN no se guardó: ' + r.error.message : 'Persona agregada con su PIN', !!r.error); });
           });
           break;
         }
-        Alba.hashPin(pin, pid).then(function (hash) { return guardar(function () { return db().collection('personal').doc(pid).set({ nombre: nom, tienda: ti, pinHash: hash, activo: true }); }, 'Persona agregada'); });
+        Alba.hashPin(pin, pid).then(function (hash) { return guardar(function () { return db().collection('personal').doc(pid).set({ nombre: nom, tienda: ti, cargo: cg, pinHash: hash, activo: true }); }, 'Persona agregada'); });
         break;
       }
       case 'pe-pin': {
